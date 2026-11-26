@@ -77,12 +77,3 @@ if(TWINFALL_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
-
-# --- Branch tests (standalone, until moved into the GoogleTest suite): -DTWINFALL_BRANCH_TESTS=ON ---
-option(TWINFALL_BRANCH_TESTS "Build the standalone tests of this branch" OFF)
-if(TWINFALL_BRANCH_TESTS)
-    add_executable(test_aggregation ${PROJECT_SOURCE_DIR}/tests_branch/test_aggregation.cpp)
-    target_link_libraries(test_aggregation PRIVATE twinfall_core)
-    add_executable(test_pf_driver ${PROJECT_SOURCE_DIR}/tests_branch/test_pf_driver.cpp)
-    target_link_libraries(test_pf_driver PRIVATE twinfall_core)
-endif()
