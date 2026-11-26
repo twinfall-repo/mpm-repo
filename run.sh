@@ -31,6 +31,7 @@ Usage:
   ./run.sh CASE [N_STEPS] [START_STEP] [DATA_FILE]
     ./run.sh CASE [N_STEPS] [START_STEP] [DATA_FILE] [EXPORT_EVERY]
   ./run.sh --build    only configure and build, no run
+  ./run.sh --test [CTEST_ARGS]   build and run the test suite (e.g. --test -L unit)
 
 Arguments:
     CASE        Test case to run: a directory name under data/ holding a config.json.
@@ -110,6 +111,22 @@ if [[ "${1:-}" == "--build" ]]; then
     build_twinfall
     echo "Build done: ${BUILD_DIR}/TWINFALL"
     exit 0
+fi
+
+# --test: build the test suite in its own folder and run it; the remaining arguments go to
+# ctest, e.g. ./run.sh --test -L unit, or ./run.sh --test -R Constitutive
+if [[ "${1:-}" == "--test" ]]; then
+    shift
+    TEST_DIR="${BUILD_DIR}-tests"
+    # the numerical flags of the runs (-ffast-math), so that the tests check the code that
+    # runs; no -march=native, since the tests also run on other machines (CI)
+    echo "Test suite, in ${TEST_DIR}, ctest arguments: ${*:-none}"
+    cmake -S . -B "${TEST_DIR}" -DCMAKE_BUILD_TYPE=Release -DTWINFALL_TESTS=ON \
+        -DCMAKE_CXX_FLAGS="-funroll-loops -ffast-math"
+    cmake --build "${TEST_DIR}" -j "$(nproc)"
+    export OPENBLAS_NUM_THREADS=1
+    ctest --test-dir "${TEST_DIR}" -j "$(nproc)" --output-on-failure "$@"
+    exit $?
 fi
 
 # --static / --transient may appear anywhere; take them out so the positional

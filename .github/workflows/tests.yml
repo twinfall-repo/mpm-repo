@@ -1,0 +1,120 @@
+# Build TWINFALL and run the test suite (./run.sh --test) on every pull request to main, on every
+# push to main, and every night. Once regression tests exist (label "regression"), pull requests
+# and pushes skip them and only the nightly run executes them.
+#
+# OpenBLAS and SuiteSparse are built from the submodules, as on the cluster, and cached: the
+# cache key changes, and they are rebuilt (10-15 minutes), only when a submodule or
+# external/build_deps.sh changes. The compiled objects of TWINFALL are cached with ccache.
+name: Tests
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the repository and its submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install the toolchain (as in apptainer/twinfall.def)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends build-essential cmake zlib1g-dev ccache
+
+      - name: Key of the dependencies (submodule commits and build script)
+        id: deps
+        run: |
+          key="deps-$(git submodule status external/OpenBLAS external/SuiteSparse | sha256sum | cut -c1-16)-${{ hashFiles('external/build_deps.sh') }}"
+          echo "key=${key}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore OpenBLAS and SuiteSparse
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: external/install
+          key: ${{ steps.deps.outputs.key }}
+
+      - name: Build OpenBLAS and SuiteSparse (cache miss only)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: ./external/build_deps.sh "$(nproc)"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.sha }}
+          restore-keys: ccache-
+
+      - name: Build and run the tests
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          # the nightly run executes every test, the others skip the slow regression ones
+          CTEST_ARGS: ${{ github.event_name == 'schedule' && ' ' || '-LE regression' }}
+        run: |
+          echo "event: ${{ github.event_name }}, ctest arguments: ${CTEST_ARGS}"
+          ./run.sh --test ${CTEST_ARGS}
+          ccache --show-stats
+
+  # Nightly only: the same suite built in Debug with AddressSanitizer and UndefinedBehaviorSanitizer,
+  # which stop at the first out-of-bounds access, use after free, signed overflow, ... (about 15 s
+  # of tests on top of the build). Also runnable by hand from the Actions tab.
+  sanitizers:
+    name: Tests with sanitizers
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the repository and its submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install the toolchain (as in apptainer/twinfall.def)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends build-essential cmake zlib1g-dev
+
+      - name: Key of the dependencies (submodule commits and build script)
+        id: deps
+        run: |
+          key="deps-$(git submodule status external/OpenBLAS external/SuiteSparse | sha256sum | cut -c1-16)-${{ hashFiles('external/build_deps.sh') }}"
+          echo "key=${key}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore OpenBLAS and SuiteSparse
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: external/install
+          key: ${{ steps.deps.outputs.key }}
+
+      - name: Build OpenBLAS and SuiteSparse (cache miss only)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: ./external/build_deps.sh "$(nproc)"
+
+      - name: Build the tests with the sanitizers
+        run: |
+          flags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+          cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DTWINFALL_TESTS=ON \
+              -DCMAKE_CXX_FLAGS="${flags}" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-sanitize -j "$(nproc)"
+
+      - name: Run the tests
+        env:
+          OPENBLAS_NUM_THREADS: 1
+        run: ctest --test-dir build-sanitize -j "$(nproc)" --output-on-failure
