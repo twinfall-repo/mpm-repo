@@ -535,7 +535,8 @@ void ElasticityAssembler::compute_History_Field(
     particles_t& p,
     ParticleStrainState& strain_state,
     bool is_plane_stress,
-    ParticleHistoryState& history_state) {
+    ParticleHistoryState& history_state,
+    bool tensile_stress_driver) {
 
     const auto& Young_p = p.dprops.at("Young_p");
     const auto& Poisson_p = p.dprops.at("Poisson_p");
@@ -576,6 +577,27 @@ void ElasticityAssembler::compute_History_Field(
         double exx = eps_xx_p[ip];
         double eyy = eps_yy_p[ip];
         double gxy = gamma_xy_p[ip]; // engineering shear strain
+
+        if (tensile_stress_driver) {
+            // undamaged stress; lambda already carries the plane-stress reduction
+            const double sxx = (lambda + 2.0 * mu) * exx + lambda * eyy;
+            const double syy = lambda * exx + (lambda + 2.0 * mu) * eyy;
+            const double sxy = mu * gxy;
+            const double s1 = 0.5 * (sxx + syy)
+                            + std::sqrt(0.25 * (sxx - syy) * (sxx - syy) + sxy * sxy);
+            // in plane strain sigma_zz = nu*(s1+s2) < s1 whenever s1 > 0: no out-of-plane term
+            const double Y = macaulay(s1) * macaulay(s1) / (2.0 * E);
+            if (Y > H) {
+                history_state.h[ip] = Y;
+                history_state.h_I[ip] = Y;
+                history_state.h_II[ip] = 0.0;
+            } else {
+                history_state.h[ip] = H;
+                history_state.h_I[ip] = H_I_p[ip];
+                history_state.h_II[ip] = H_II_p[ip];
+            }
+            continue;
+        }
 
         // eigenvalues of strain tensor
         double trace = exx + eyy;

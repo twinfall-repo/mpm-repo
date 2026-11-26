@@ -30,6 +30,17 @@ inline LoadDirection parse_load_direction(const std::string& value) {
     throw std::runtime_error("load_direction must be \"x\" or \"y\", got \"" + value + "\"");
 }
 
+// Driving force of the phase field. Written in the config as "spectral_strain" or "tensile_stress".
+//   SpectralStrain: psi+ of the spectral split of the strain (Miehe et al. 2010).
+//   TensileStress:  <sigma1>^2 / (2E) of the undamaged stress (no damage in compression).
+enum class PhaseFieldDriver { SpectralStrain, TensileStress };
+
+inline PhaseFieldDriver parse_pf_driver(const std::string& value) {
+    if (value == "spectral_strain") return PhaseFieldDriver::SpectralStrain;
+    if (value == "tensile_stress") return PhaseFieldDriver::TensileStress;
+    throw std::runtime_error("pf_driver must be \"spectral_strain\" or \"tensile_stress\", got \"" + value + "\"");
+}
+
 // =============================================================================
 //  1. RunConfig — SCHEMA ONLY.
 //
@@ -136,6 +147,10 @@ struct RunConfig {
     // with is_phase_field = true: without phase field H is never updated anyway.
     bool freeze_history{};
 
+    // Driving force of the history field (see PhaseFieldDriver). Optional key, default
+    // "spectral_strain".
+    PhaseFieldDriver pf_driver{PhaseFieldDriver::SpectralStrain};
+
     // Diagnostic (quasi-static only): at every elasticity solve, estimate the extreme
     // eigenvalues of the free block of K and log them with the nodal support statistics to
     // conditioning.csv. Costs ~100 matrix-vector products and up to 30 extra triangular
@@ -240,6 +255,7 @@ inline void load_config(RunConfig& s, const nlohmann::json& j) {
     j.at("water_pressure").get_to(s.water_pressure);
     if (j.contains("track_conditioning")) j.at("track_conditioning").get_to(s.track_conditioning);
     if (j.contains("aggregate_weak_nodes")) j.at("aggregate_weak_nodes").get_to(s.aggregate_weak_nodes);
+    if (j.contains("pf_driver")) s.pf_driver = parse_pf_driver(j.at("pf_driver").get<std::string>());
 
     if (s.water_pressure) {
         std::vector<std::string> missing_water;
@@ -559,6 +575,9 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
               << "History field H                       : "
               << (!settings.is_phase_field ? "not updated (no phase field)"
                   : settings.freeze_history ? "frozen (as read from the input)" : "evolving") << "\n"
+              << "Phase-field driving force             : "
+              << (settings.pf_driver == PhaseFieldDriver::TensileStress
+                      ? "tensile stress <sigma1>^2/(2E)" : "spectral split of the strain") << "\n"
               << "Water pressure in the crack           : "
               << (settings.water_pressure
                       ? "level " + std::to_string(settings.water_level_start) + " -> "

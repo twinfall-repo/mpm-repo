@@ -12,15 +12,15 @@
   "grid_fields_to_export": ["M_g", "vx_g", "vy_g", "ph_field_g"],
   "data_file": "DATA.json.gz",
   "isMPM": true,
-  "n_time_it": 2000,
+  "n_time_it": 500,
   "n_ext_it": 100,
   "n_int_it": 100,
 
-  "export_every_steps": 200,
+  "export_every_steps": 50,
   "export_window_every": 50,
   "export_every_step_tstart": -1,
   "export_every_step_tstop": -1,
-  "restart_every_steps": 500,
+  "restart_every_steps": 100,
   "restart_window_every": 500,
   "restart_every_step_tstart": -1,
   "restart_every_step_tstop": -1,
@@ -35,5 +35,6 @@
   "gravity_ramp_steps": 0,
   "min_nodal_volume_frac": 0.05,
   "freeze_history": false,
+  "pf_driver": "tensile_stress",
   "water_pressure": false
 }

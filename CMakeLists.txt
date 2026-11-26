@@ -88,4 +88,8 @@ if(TWINFALL_BRANCH_TESTS)
                    ${SOLVER_SOURCES} ${LIB_SOURCES})
     target_link_libraries(test_aggregation PRIVATE Eigen3::Eigen ZLIB::ZLIB Threads::Threads
                           SuiteSparse::UMFPACK SuiteSparse::CHOLMOD)
+    add_executable(test_pf_driver ${PROJECT_SOURCE_DIR}/tests_branch/test_pf_driver.cpp
+                   ${SOLVER_SOURCES} ${LIB_SOURCES})
+    target_link_libraries(test_pf_driver PRIVATE Eigen3::Eigen ZLIB::ZLIB Threads::Threads
+                          SuiteSparse::UMFPACK SuiteSparse::CHOLMOD)
 endif()

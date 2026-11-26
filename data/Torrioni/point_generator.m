@@ -185,15 +185,16 @@ MATERIAL = struct( ...
     'name', {'calcare di Gorno', 'argillite', 'conglomerate', 'debris'}, ...
     'E',    {2.18e7, 0.08e7, 2.94e7, 0.01e7}, ...
     'nu',   {0.25, 0.24, 0.27, 0.22}, ...
-    'rho',  {2.8, 2.3, 2.6, 2.2});
+    'rho',  {2.8, 2.3, 2.6, 2.2}, ...
+    'Gc',   {0.048, 0.48, 0.048, 0.048});      % kN/m, energy per unit crack area
 
 
-% Phase field parameters (for fracture mechanics) G is kN/m
-PHASE_FIELD = struct('length_scale', 1.0, 'degradation', 0, 'energy_release', 0.048);
+% Phase field parameters (for fracture mechanics); Gc is per material, above
+PHASE_FIELD = struct('length_scale', 1.0, 'degradation', 0);
 
 % Pre-existing fractures induced by an initial history field along polylines:
 %       H_0(x) = B*Gc/(4*l0)*(1 - d(x)/l0)  if d(x) <= l0, else 0
-%       with d(x) the distance from the fracture polyline.
+%       with d(x) the distance from the fracture polyline and Gc that of the particle.
 %       Gc/(4*l0) is the H that yields c = 1/2, so B >> 1 gives c_min ~ 1/(1+B).
 % Each file: header line "x y", then the vertices in order along the fracture,
 % in the same coordinates as domain.txt (the origin shift is applied here).
@@ -205,7 +206,7 @@ FRACTURES = struct( ...
 
 % Strongly imposed boundary conditions (on grid nodes)
 BOUNDARY_S = struct('fix_bottom_x', true, 'fix_bottom_y', true,...
-    'fix_right_x', false, 'fix_right_y', false);
+    'fix_right_x', true, 'fix_right_y', false);
 
 g=-9.81;                                % m/s^2
 
@@ -269,7 +270,7 @@ axis equal; title('Nodes with strong BCs');
 
 % Initial history field from the enabled fractures (overlapping bands: max)
 l0 = PHASE_FIELD.length_scale;
-Gc = PHASE_FIELD.energy_release;
+Gc_p = [MATERIAL(material_id).Gc].';
 
 H_init = zeros(size(mat_points, 1), 1);
 for k = 1:numel(FRACTURES)
@@ -287,7 +288,7 @@ for k = 1:numel(FRACTURES)
     % (phase-field eq. reads (1 + 4*l0*(1-k)*H/Gc)*c - 4*l0^2*lap(c) = 1),
     % so B sets how broken the fracture is: c_min ~ 1/(1 + B).
     in_band = d_crack <= l0;
-    H_init(in_band) = max(H_init(in_band), CRACK.B * Gc / (4 * l0) * (1 - d_crack(in_band) / l0));
+    H_init(in_band) = max(H_init(in_band), CRACK.B * Gc_p(in_band) / (4 * l0) .* (1 - d_crack(in_band) / l0));
 
     fprintf('Fracture %s: %d vertices, %d particles seeded\n', ...
         FRACTURES(k).file, size(P_crack, 1), sum(in_band));
@@ -316,8 +317,8 @@ for m = unique(material_id).'
     nu_p(in_m)  = MATERIAL(m).nu;
     rho_p(in_m) = MATERIAL(m).rho;
 
-    fprintf('Material %d (%s): %d particles (%.0f m^2) with E = %.3e kN/m^2\n', ...
-        m, MATERIAL(m).name, sum(in_m), sum(gauss_weights(in_m)), MATERIAL(m).E);
+    fprintf('Material %d (%s): %d particles (%.0f m^2) with E = %.3e kN/m^2, Gc = %.3g kN/m\n', ...
+        m, MATERIAL(m).name, sum(in_m), sum(gauss_weights(in_m)), MATERIAL(m).E, MATERIAL(m).Gc);
 
     plot(mat_points(in_m,1), mat_points(in_m,2), '.', 'MarkerSize', 1, ...
         'DisplayName', MATERIAL(m).name);
@@ -359,7 +360,7 @@ DATA = struct(...
         "ph_field_p", ones(NP,1), ...
         "ell0_p", PHASE_FIELD.length_scale * ones(NP,1), ...
         "k_p", PHASE_FIELD.degradation * ones(NP,1), ...
-        "Gc_p", PHASE_FIELD.energy_release * ones(NP,1), ...
+        "Gc_p", Gc_p, ...
         "H_p", H_init, ...
         "ux_p", zeros(NP,1), ...
         "uy_p", zeros(NP,1), ...

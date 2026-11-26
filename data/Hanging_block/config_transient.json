@@ -1,0 +1,45 @@
+{
+
+  "is_phase_field": true,              // solve the phase-field (fracture) problem
+  "is_elasticity": true,               // solve the elasticity problem
+  "is_plane_stress": false,            // false = plane strain
+  "is_transient": true,                // false = quasi-static, true = explicit dynamic
+  "dt": 2.0e-5,                      // time step [s]
+  "flip_weight": 0.99,                 // FLIP share in PIC/FLIP blend (1 = pure FLIP)
+  "load_direction": "y",               // component reported by the load-path diagnostic, no effect on solve
+
+  "particle_export_format": "vtp",     // "vtp" or "csv"
+  "particle_fields_to_export": ["x", "y", "ux_p", "uy_p", "vx_p", "vy_p", "sigma_xx_p", "sigma_yy_p", "sigma_xy_p", "ph_field_p", "H_p", "Young_p"],
+  "grid_fields_to_export": ["M_g", "vx_g", "vy_g", "ph_field_g"],
+
+  "data_file": "DATA.json.gz",         // input particles/grid, relative to this config
+  "isMPM": true,                       // false = particles do not move
+
+  "n_time_it": 7000,              // number of steps in this run
+  "n_ext_it": 100,                     // max staggered iterations per step (static only)
+  "n_int_it": 100,                     // max Newton iterations of elasticity (static only)
+
+  "export_every_steps": 50,          // export cadence outside the window
+  "export_window_every": 10,           // export cadence inside [tstart, tstop]
+  "export_every_step_tstart": -1,      // window start step (-1 = no window)
+  "export_every_step_tstop": -1,       // window end step
+
+  "restart_every_steps": 1000,        // restart-file cadence outside the window
+  "restart_window_every": 5000,        // restart-file cadence inside [tstart, tstop]
+  "restart_every_step_tstart": -1,     // window start step (-1 = no window)
+  "restart_every_step_tstop": -1,      // window end step
+
+  "elasticity_diag_reg": 0.0,          // added to every K_el diagonal entry (static only)
+  "phasefield_diag_reg": 0.0,          // added to every K_ph diagonal entry
+  "tol_ph": 1.0e-6,                    // phase-field convergence tolerance (static only)
+  "tol_el": 1.0e-5,                    // elasticity convergence tolerance (static only)
+
+  "start_step": 18000,                   // > 0 restarts from DATA_restart_step_<n>.json
+
+  "update_particle_volume": true,      // update V_p with the deformation
+  "k_p_override": 1.0e-6,              // residual stiffness k in g = (1-k)c^2 + k (0 = keep file value)
+  "gravity_ramp_steps": 3000,           // steps to ramp gravity linearly to full (0 = no ramp)
+  "min_nodal_volume_frac": 0.0,        // drop nodes with support below this fraction of a cell (0 = off)
+  "freeze_history": false,             // keep H_p as read (prescribed, non-propagating crack)
+  "water_pressure": false              // water in the crack, transient + phase field only
+}

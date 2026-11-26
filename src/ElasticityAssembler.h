@@ -220,12 +220,15 @@ public:
         std::map<std::string, std::vector<double>>& grid_vars,
         const ElasticityDOFMapping& dof_map);
         
-    // Computes history field H for all particles and fills history_state in place
+    // Computes history field H for all particles and fills history_state in place.
+    // tensile_stress_driver: H = max(H, <sigma1>^2/(2E)) of the undamaged stress, all in H_I;
+    // otherwise psi+ of the spectral split of the strain.
     void compute_History_Field(
         particles_t& p,
         ParticleStrainState& strain_state,
         bool is_plane_stress,
-        ParticleHistoryState& history_state);
+        ParticleHistoryState& history_state,
+        bool tensile_stress_driver = false);
 
     // Returns (f_ext_penalty, f_int_penalty, K_penalty, K_penalty_fc). Dirichlet rows are left
     // out; the free-row/Dirichlet-column block is returned in K_penalty_fc, as for the stiffness.

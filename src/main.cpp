@@ -495,7 +495,8 @@ int main(int argc, char** argv) {
                     history_state.h_I = ptcls.dprops.at("H_I_p");
                     history_state.h_II = ptcls.dprops.at("H_II_p");
                 } else {
-                    EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state);
+                    EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state,
+                                                       settings.pf_driver == PhaseFieldDriver::TensileStress);
                 }
                 add_timing("history_field_update", t_history_start);
 
@@ -683,7 +684,8 @@ int main(int argc, char** argv) {
                 history_state.h_I = ptcls.dprops.at("H_I_p");
                 history_state.h_II = ptcls.dprops.at("H_II_p");
             } else {
-                EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state);
+                EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state,
+                                                   settings.pf_driver == PhaseFieldDriver::TensileStress);
             }
 
             // compute internal forces from particle stresses
