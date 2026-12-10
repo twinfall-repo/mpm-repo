@@ -1,3 +1,4 @@
+#include <tuple>
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -25,7 +26,12 @@
 
 using idx_t = quadgrid_t<std::vector<double>>::idx_t;
 
+extern "C" void openblas_set_num_threads(int num_threads);
+
 int main(int argc, char** argv) {
+
+    // CHOLMOD's supernodes are small in 2D: threaded BLAS is slower and its timing erratic
+    openblas_set_num_threads(1);
 
     using clock = std::chrono::steady_clock;
     using sec = std::chrono::duration<double>;
@@ -94,6 +100,15 @@ int main(int argc, char** argv) {
     if (ptcls.dprops.find("Gc_II_p") == ptcls.dprops.end()) {
         ptcls.dprops["Gc_II_p"] = ptcls.dprops.at("Gc_p");
     }
+    if (settings.pf_driver == PhaseFieldDriver::TensileStressThreshold) {
+        for (const std::string name : {"sigmac_p", "zeta_p"}) {
+            const auto it = ptcls.dprops.find(name);
+            if (it == ptcls.dprops.end())
+                throw std::runtime_error("pf_driver = \"tensile_stress_threshold\" needs " + name + " in the data file");
+            for (double v : it->second)
+                if (!(v > 0.0)) throw std::runtime_error(name + " must be > 0 on every particle");
+        }
+    }
     // 1c.3) Water pressure: flag of the initial crack (seed of the wet region) and force fields
     if (settings.water_pressure) {
         const idx_t n_crack0 = ensure_initial_crack_flag(ptcls);
@@ -157,6 +172,19 @@ int main(int argc, char** argv) {
         append_load_path_row(settings.output_dir, 0, 0.0);
     }
 
+    // Nodes with a strongly prescribed, nonzero displacement increment: their internal force is
+    // the reaction of the imposed displacement, logged to reaction_force.csv (only if any exist)
+    std::vector<idx_t> loaded_nodes_x, loaded_nodes_y;
+    for (const auto& [bc, val, out] : {std::tuple{"bc_x", "bc_x_val", &loaded_nodes_x},
+                                       std::tuple{"bc_y", "bc_y_val", &loaded_nodes_y}}) {
+        const auto it_bc = bc_info.find(bc);
+        const auto it_val = bc_info_val.find(val);
+        if (it_bc == bc_info.end() || it_val == bc_info_val.end()) continue;
+        for (size_t n = 0; n < it_bc->second.size() && n < it_val->second.size(); ++n)
+            if (it_bc->second[n] == 1 && it_val->second[n] != 0.0) out->push_back(static_cast<idx_t>(n));
+    }
+    const bool log_reaction = !loaded_nodes_x.empty() || !loaded_nodes_y.empty();
+
     /*========================================
                 STEP 2: TIME LOOP
     ========================================*/
@@ -199,8 +227,17 @@ int main(int argc, char** argv) {
         // are extended through T instead of being pinned.
         const bool aggregate = settings.aggregate_weak_nodes && !settings.is_transient;
         const auto t_dof_el_start = clock::now();
+        // Prescribed increments of this step; checkpoints keep the unscaled bc_info_val
+        const double bc_factor = bc_increment_factor(current_step, settings.bc_increment_schedule);
+        std::map<std::string, std::vector<double>> bc_info_val_scaled;
+        if (bc_factor != 1.0) {
+            bc_info_val_scaled = bc_info_val;
+            for (auto& [name, vals] : bc_info_val_scaled)
+                for (double& v : vals) v *= bc_factor;
+        }
+        const auto& bc_info_val_step = bc_factor != 1.0 ? bc_info_val_scaled : bc_info_val;
         auto EL_dof_map = EL_assembler.compute_elasticity_dof_mapping(
-            ptcls, bc_info, bc_info_val, nodal_volume, aggregate ? 0.0 : min_nodal_volume);
+            ptcls, bc_info, bc_info_val_step, nodal_volume, aggregate ? 0.0 : min_nodal_volume);
         WeakNodeAggregation aggregation;
         if (aggregate) {
             aggregation = build_weak_node_aggregation(ptcls, EL_dof_map, nodal_volume, min_nodal_volume);
@@ -266,7 +303,8 @@ int main(int argc, char** argv) {
             F_ph = PF_assembler.map_gridvar_to_dof_vec(grid_vars, "f_ph_g", PF_dof_map);
 
             // 3b) Assemble phase field stiffness matrix
-            K_ph = PF_assembler.assemble_matrix(ptcls, grid_vars, PF_dof_map, nullptr, settings.phasefield_diag_reg);
+            K_ph = PF_assembler.assemble_matrix(ptcls, grid_vars, PF_dof_map, nullptr, settings.phasefield_diag_reg,
+                                                   settings.pf_driver == PhaseFieldDriver::TensileStressThreshold);
             add_timing("phasefield_initial_assembly", t_pf_assembly_start);
 
         }
@@ -297,6 +335,13 @@ int main(int argc, char** argv) {
         const auto t_ext_loop_start = clock::now();
         if (!settings.is_transient) {
             // implicit quasi-static: staggered algorithm
+            // Elasticity state of the step, kept across external iterations: from the second one on,
+            // the internal loop starts from the previous Du (warm start) instead of Du = 0
+            Eigen::VectorXd Du = Eigen::VectorXd::Zero(EL_system_size);
+            ParticleStrainState strain_state(ptcls.num_particles);
+            ParticleStressState stress_state(ptcls.num_particles);
+            std::vector<Eigen::Matrix3d> D_matrices;
+            bool el_warm = false;
             for (int ext_it = 0; ext_it < max_ext_it; ++ext_it) {
                 std::cout << BOLD << "  --- EXTERNAL ITERATION " << (ext_it + 1) << "/" << max_ext_it << " ---" << RESET << "\n\n";
                 ParticleHistoryState history_state(ptcls.num_particles);
@@ -324,25 +369,29 @@ int main(int argc, char** argv) {
                 /*=========================================================
                     STEP 4: INTERNAL LOOP: fixed point for elasticity
                 ==========================================================*/
-                // initialize strain and stress states
-                    ParticleStrainState strain_state(ptcls.num_particles);
-                    ParticleStressState stress_state(ptcls.num_particles);
-                    std::vector<Eigen::Matrix3d> D_matrices;
+                const bool warm = el_warm;
                 if (settings.is_elasticity) {
-                    
-                    // 4a) Initialize displacement vector and reset residual
-                    Eigen::VectorXd  Du(EL_system_size);
-                    Du.setZero();
-                    res_u = DF_ext;
-                    // Set prescribed Dirichlet increment in res_u from the start
-                    {
+                    if (!warm) {
+                        // 4a) Du = 0 and residual = load increment
+                        Du.setZero();
+                        res_u = DF_ext;
+                        // Set prescribed Dirichlet increment in res_u from the start
                         idx_t dir_start_x = EL_dof_map.ndofs.x + EL_dof_map.ndofs.y;
                         for (idx_t k = 0; k < EL_dof_map.ndir.x; ++k)
                             res_u[dir_start_x + k] = EL_dof_map.prescribed_x[k];
                         idx_t dir_start_y = dir_start_x + EL_dof_map.ndir.x;
                         for (idx_t k = 0; k < EL_dof_map.ndir.y; ++k)
                             res_u[dir_start_y + k] = EL_dof_map.prescribed_y[k];
+                    } else {
+                        // 4a') Warm start: residual of the previous Du with the new phase field.
+                        // The Dirichlet increment was imposed by the first external iteration.
+                        EL_assembler.compute_constitutive_matrices(ptcls, &strain_state, settings.is_plane_stress, D_matrices);
+                        EL_assembler.compute_stress(ptcls, strain_state, D_matrices, stress_state);
+                        const auto F_int_w = EL_assembler.compute_internal_forces(ptcls, stress_state, particle_Bmatrices, grid_vars, EL_dof_map);
+                        res_u = (F_ext - F_ext_0) - (F_int_w - F_int_0);
+                        res_u.segment(EL_dof_map.ndofs.x + EL_dof_map.ndofs.y, EL_dof_map.ndir.x + EL_dof_map.ndir.y).setZero();
                     }
+                    el_warm = true;
 
                     // assemble penalty terms for weak Dirichlet boundary conditions and add to residual
                     auto [F_ext_penalty, F_int_penalty, K_penalty, K_penalty_fc] =
@@ -354,7 +403,7 @@ int main(int argc, char** argv) {
                         const auto t_inner_start = clock::now();
 
                         // 4b) compute constitutive matrices for all particles
-                        const ParticleStrainState* constitutive_strain = (int_it == 0) ? nullptr : &strain_state;
+                        const ParticleStrainState* constitutive_strain = (int_it == 0 && !warm) ? nullptr : &strain_state;
                         const auto t_constitutive_start = clock::now();
                         EL_assembler.compute_constitutive_matrices(ptcls, constitutive_strain, settings.is_plane_stress, D_matrices);
                         add_timing("elasticity_constitutive", t_constitutive_start);
@@ -496,7 +545,7 @@ int main(int argc, char** argv) {
                     history_state.h_II = ptcls.dprops.at("H_II_p");
                 } else {
                     EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state,
-                                                       settings.pf_driver == PhaseFieldDriver::TensileStress);
+                                                       uses_tensile_stress(settings.pf_driver));
                 }
                 add_timing("history_field_update", t_history_start);
 
@@ -504,7 +553,8 @@ int main(int argc, char** argv) {
                 if (settings.is_phase_field) {
                     // compute the phase-field residual
                     const auto t_pf_res_start = clock::now();
-                    K_ph = PF_assembler.assemble_matrix(ptcls, grid_vars, PF_dof_map, &history_state, settings.phasefield_diag_reg);
+                    K_ph = PF_assembler.assemble_matrix(ptcls, grid_vars, PF_dof_map, &history_state, settings.phasefield_diag_reg,
+                                                   settings.pf_driver == PhaseFieldDriver::TensileStressThreshold);
                     res_ph = K_ph * c - F_ph;
                     add_timing("phasefield_residual_eval", t_pf_res_start);
                 } else { 
@@ -685,7 +735,7 @@ int main(int argc, char** argv) {
                 history_state.h_II = ptcls.dprops.at("H_II_p");
             } else {
                 EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_state,
-                                                   settings.pf_driver == PhaseFieldDriver::TensileStress);
+                                                   uses_tensile_stress(settings.pf_driver));
             }
 
             // compute internal forces from particle stresses
@@ -799,6 +849,7 @@ int main(int argc, char** argv) {
             }
         }
         add_timing("external_loop_total", t_ext_loop_start);
+        linear_solver.release_factorizations();
 
         // Grid to particles: displacement at particles
         const auto t_g2p_du_start = clock::now();
@@ -826,6 +877,21 @@ int main(int argc, char** argv) {
                       << std::scientific << std::setprecision(6) << F_load << "\n";
 
             append_load_path_row(settings.output_dir, current_step, F_load);
+
+            if (log_reaction) {
+                // f_tot_{x,y}_g: internal nodal force of the current stress, filled just above
+                const auto& f_x = grid_vars.at("f_tot_x_g");
+                const auto& f_y = grid_vars.at("f_tot_y_g");
+                double R_x = 0.0, R_y = 0.0;
+                for (idx_t n : loaded_nodes_x) R_x += f_x[n];
+                for (idx_t n : loaded_nodes_y) R_y += f_y[n];
+                // u_factor: imposed displacement so far, in units of node_info_val
+                std::ofstream r_out = open_csv_log(settings.output_dir + "reaction_force.csv",
+                                                   "step,R_x,R_y,u_factor");
+                r_out << current_step << "," << std::scientific << std::setprecision(10)
+                      << R_x << "," << R_y << ","
+                      << bc_increment_accumulated(current_step, settings.bc_increment_schedule) << "\n";
+            }
         }
         add_timing("load_path_total", t_loadpath_total_start);
 

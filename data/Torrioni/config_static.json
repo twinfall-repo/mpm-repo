@@ -33,8 +33,9 @@
   "k_p_override": 1e-06,
   "gravity_ramp_steps": 10,
   "min_nodal_volume_frac": 0.05,
-  "freeze_history": true,
+  "freeze_history": false,
+  "pf_driver": "tensile_stress_threshold",
   "water_pressure": false,
-  "track_conditioning": true,
+  "track_conditioning": false,
   "aggregate_weak_nodes": true
 }

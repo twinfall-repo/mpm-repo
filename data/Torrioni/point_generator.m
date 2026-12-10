@@ -179,23 +179,26 @@ axis equal
 
 
 
-% Material properties, row k = material k of regions.txt (E in kN/m^2, rho in t/m^3)
+% Material properties, row k = material k of regions.txt (E, sigma_c in kN/m^2, rho in t/m^3)
+% sigma_c: intact Hoek-Brown tensile strength (UCS Arosio 2019, m_i = 10, 6, 21);
+% debris: no data, set high so that it never damages
 % PLACEHOLDERS: E of 'debris' (detriti superficiali) is invented, to be replaced
 MATERIAL = struct( ...
     'name', {'calcare di Gorno', 'argillite', 'conglomerate', 'debris'}, ...
     'E',    {2.18e7, 0.08e7, 2.94e7, 0.01e7}, ...
     'nu',   {0.25, 0.24, 0.27, 0.22}, ...
     'rho',  {2.8, 2.3, 2.6, 2.2}, ...
-    'Gc',   {0.048, 0.48, 0.048, 0.048});      % kN/m, energy per unit crack area
+    'sigma_c', {7210, 1170, 4670, 1e5}, ...
+    'Gc',   {0.48, 0.48, 0.48, 0.48});      % kN/m, not used by level 2
 
 
-% Phase field parameters (for fracture mechanics); Gc is per material, above
-PHASE_FIELD = struct('length_scale', 1.0, 'degradation', 0);
+% Phase field, level 2 (pf_driver "tensile_stress_threshold"); zeta is exported per particle (zeta_p)
+PHASE_FIELD = struct('length_scale', 1.0, 'degradation', 0, 'zeta', 60);
 
 % Pre-existing fractures induced by an initial history field along polylines:
-%       H_0(x) = B*Gc/(4*l0)*(1 - d(x)/l0)  if d(x) <= l0, else 0
-%       with d(x) the distance from the fracture polyline and Gc that of the particle.
-%       Gc/(4*l0) is the H that yields c = 1/2, so B >> 1 gives c_min ~ 1/(1+B).
+%       H_0(x) = psi_c*(1 + B*(1 - d(x)/l0)/zeta)  if d(x) <= l0, else 0
+%       with d(x) the distance from the fracture polyline and psi_c = sigma_c^2/(2E) of the
+%       particle. The reaction term is then 1 + B*(1 - d/l0), so c_min ~ 1/(1+B).
 % Each file: header line "x y", then the vertices in order along the fracture,
 % in the same coordinates as domain.txt (the origin shift is applied here).
 CRACK = struct('B', 1e2);
@@ -206,7 +209,7 @@ FRACTURES = struct( ...
 
 % Strongly imposed boundary conditions (on grid nodes)
 BOUNDARY_S = struct('fix_bottom_x', true, 'fix_bottom_y', true,...
-    'fix_right_x', true, 'fix_right_y', false);
+    'fix_right_x', false, 'fix_right_y', false);
 
 g=-9.81;                                % m/s^2
 
@@ -271,6 +274,8 @@ axis equal; title('Nodes with strong BCs');
 % Initial history field from the enabled fractures (overlapping bands: max)
 l0 = PHASE_FIELD.length_scale;
 Gc_p = [MATERIAL(material_id).Gc].';
+sigmac_p = [MATERIAL(material_id).sigma_c].';
+psi_c_p = sigmac_p.^2 ./ (2 * [MATERIAL(material_id).E].');
 
 H_init = zeros(size(mat_points, 1), 1);
 for k = 1:numel(FRACTURES)
@@ -284,11 +289,10 @@ for k = 1:numel(FRACTURES)
     % Distance of every material point from the fracture polyline
     d_crack = distance_to_polyline(mat_points(:,1), mat_points(:,2), P_crack);
 
-    % Gc/(4*l0) is the history value that gives c = 1/2 for this solver
-    % (phase-field eq. reads (1 + 4*l0*(1-k)*H/Gc)*c - 4*l0^2*lap(c) = 1),
-    % so B sets how broken the fracture is: c_min ~ 1/(1 + B).
+    % Level-2 phase-field eq.: (1 + zeta*<H/psi_c - 1>)*c - 4*l0^2*lap(c) = 1
     in_band = d_crack <= l0;
-    H_init(in_band) = max(H_init(in_band), CRACK.B * Gc_p(in_band) / (4 * l0) .* (1 - d_crack(in_band) / l0));
+    H_init(in_band) = max(H_init(in_band), psi_c_p(in_band) .* ...
+        (1 + CRACK.B * (1 - d_crack(in_band) / l0) / PHASE_FIELD.zeta));
 
     fprintf('Fracture %s: %d vertices, %d particles seeded\n', ...
         FRACTURES(k).file, size(P_crack, 1), sum(in_band));
@@ -317,8 +321,8 @@ for m = unique(material_id).'
     nu_p(in_m)  = MATERIAL(m).nu;
     rho_p(in_m) = MATERIAL(m).rho;
 
-    fprintf('Material %d (%s): %d particles (%.0f m^2) with E = %.3e kN/m^2, Gc = %.3g kN/m\n', ...
-        m, MATERIAL(m).name, sum(in_m), sum(gauss_weights(in_m)), MATERIAL(m).E, MATERIAL(m).Gc);
+    fprintf('Material %d (%s): %d particles (%.0f m^2) with E = %.3e kN/m^2, sigma_c = %.4g kN/m^2\n', ...
+        m, MATERIAL(m).name, sum(in_m), sum(gauss_weights(in_m)), MATERIAL(m).E, MATERIAL(m).sigma_c);
 
     plot(mat_points(in_m,1), mat_points(in_m,2), '.', 'MarkerSize', 1, ...
         'DisplayName', MATERIAL(m).name);
@@ -361,6 +365,8 @@ DATA = struct(...
         "ell0_p", PHASE_FIELD.length_scale * ones(NP,1), ...
         "k_p", PHASE_FIELD.degradation * ones(NP,1), ...
         "Gc_p", Gc_p, ...
+        "sigmac_p", sigmac_p, ...
+        "zeta_p", PHASE_FIELD.zeta * ones(NP,1), ...
         "H_p", H_init, ...
         "ux_p", zeros(NP,1), ...
         "uy_p", zeros(NP,1), ...

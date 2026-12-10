@@ -33,12 +33,15 @@ public:
         std::string var_name,
         const PhaseFieldDOFMapping& dof_map) const;
     
+    // threshold = false: reaction 1 + 4 l0 (1-k) (H_I/Gc + H_II/Gc_II)              (AT2)
+    // threshold = true : reaction 1 + zeta_p <(H_I + H_II)/psi_c - 1>, psi_c = sigmac_p^2/(2E)
     Eigen::SparseMatrix<double> assemble_matrix(
         const particles_t& p,
         const std::map<std::string, std::vector<double>>& grid_vars,
         const PhaseFieldDOFMapping& dof_map,
         const ParticleHistoryState* history_state = nullptr,
-        double diag_reg = 0.0
+        double diag_reg = 0.0,
+        bool threshold = false
     );
 
 private:

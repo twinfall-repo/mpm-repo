@@ -86,11 +86,24 @@ void LinearSolver::request_conditioning_estimate(Eigen::Index n_free) {
     cond_n_free_ = n_free;
 }
 
+// FNV-1a hash of the sparsity pattern of a compressed matrix
+static std::uint64_t pattern_hash(const Eigen::SparseMatrix<double>& K) {
+    std::uint64_t h = 1469598103934665603ULL;
+    auto mix = [&h](const void* data, std::size_t bytes) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < bytes; ++i) { h ^= p[i]; h *= 1099511628211ULL; }
+    };
+    mix(K.outerIndexPtr(), sizeof(*K.outerIndexPtr()) * (K.outerSize() + 1));
+    mix(K.innerIndexPtr(), sizeof(*K.innerIndexPtr()) * K.nonZeros());
+    return h;
+}
+
 bool LinearSolver::try_cholesky(const Eigen::SparseMatrix<double>& K,
                                 const Eigen::VectorXd& f,
                                 Eigen::VectorXd& x,
                                 std::string& reason,
-                                bool estimate) {
+                                bool estimate,
+                                const std::string& prob_name) {
     const double K_norm = K.norm();
 
     // CHOLMOD reads only one triangle, so an asymmetric K would be solved silently wrong
@@ -104,9 +117,20 @@ bool LinearSolver::try_cholesky(const Eigen::SparseMatrix<double>& K,
         return false;
     }
 
-    Eigen::CholmodSupernodalLLT<Eigen::SparseMatrix<double>> llt;
-    llt.compute(K);
+    CholeskyCache& cache = cholesky_cache_[prob_name];
+    const std::uint64_t h = pattern_hash(K);
+    if (!cache.llt || cache.n != K.rows() || cache.nnz != K.nonZeros() || cache.pattern_hash != h) {
+        cache.llt = std::make_unique<Eigen::CholmodSupernodalLLT<Eigen::SparseMatrix<double>>>();
+        cache.llt->analyzePattern(K);
+        cache.n = K.rows();
+        cache.nnz = K.nonZeros();
+        cache.pattern_hash = h;
+        std::cout << "      " << prob_name << ": new sparsity pattern, symbolic analysis redone\n";
+    }
+    auto& llt = *cache.llt;
+    llt.factorize(K);
     if (llt.info() != Eigen::Success) {
+        cholesky_cache_.erase(prob_name);
         reason = "factorization failed (not positive definite)";
         return false;
     }
@@ -169,7 +193,7 @@ Eigen::VectorXd LinearSolver::solve(const Eigen::SparseMatrix<double>& K,
     const bool skip_cholesky = (skipped != cholesky_skipped_at_step_.end() && skipped->second == time_step);
     if (!skip_cholesky) {
         std::string reason;
-        if (try_cholesky(K_local, f, solution, reason, estimate)) {
+        if (try_cholesky(K_local, f, solution, reason, estimate, prob_name)) {
             const auto t_chol = clock::now();
             std::cout << "      " << prob_name << " linear system solved successfully"
                       << " | solver=CholmodSupernodalLLT"

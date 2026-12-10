@@ -69,7 +69,8 @@ Eigen::SparseMatrix<double> PhaseFieldAssembler::assemble_matrix(
     const std::map<std::string, std::vector<double>>& grid_vars,
     const PhaseFieldDOFMapping& dof_map,
     const ParticleHistoryState* history_state,
-    double diag_reg
+    double diag_reg,
+    bool threshold
 ){
 
     const auto& V_p = p.dprops.at("V_p");
@@ -79,6 +80,9 @@ Eigen::SparseMatrix<double> PhaseFieldAssembler::assemble_matrix(
     const auto& H_II = history_state ? history_state->h_II : p.dprops.at("H_II_p");
     const auto& Gc_p = p.dprops.at("Gc_p");
     const auto& Gc_II_p = p.dprops.at("Gc_II_p");
+    const std::vector<double>* sigmac_p = threshold ? &p.dprops.at("sigmac_p") : nullptr;
+    const std::vector<double>* zeta_p = threshold ? &p.dprops.at("zeta_p") : nullptr;
+    const std::vector<double>* Young_p = threshold ? &p.dprops.at("Young_p") : nullptr;
 
     // Particles in a cell share the same 16 entries: sum them per cell, emit triplets once
     const idx_t num_cells = p.grid.num_rows() * p.grid.num_cols();
@@ -87,7 +91,14 @@ Eigen::SparseMatrix<double> PhaseFieldAssembler::assemble_matrix(
 
     for (idx_t ip = 0; ip < p.num_particles; ++ip) {
         const double l0 = ell0_p[ip];
-        const double F_p = 4.0 * l0 * (1.0 - k_p[ip]) * (H_I[ip] / Gc_p[ip] + H_II[ip] / Gc_II_p[ip]) + 1.0;
+        double F_p;
+        if (threshold) {
+            const double sc = (*sigmac_p)[ip];
+            const double psi_c = sc * sc / (2.0 * (*Young_p)[ip]);
+            F_p = 1.0 + (*zeta_p)[ip] * std::max(0.0, (H_I[ip] + H_II[ip]) / psi_c - 1.0);
+        } else {
+            F_p = 4.0 * l0 * (1.0 - k_p[ip]) * (H_I[ip] / Gc_p[ip] + H_II[ip] / Gc_II_p[ip]) + 1.0;
+        }
         const double grad_coef = 4.0 * l0 * l0;
 
         const idx_t c = p.ptcl_to_grd[ip];

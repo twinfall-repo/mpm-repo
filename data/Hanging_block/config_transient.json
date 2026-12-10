@@ -15,11 +15,11 @@
   "data_file": "DATA.json.gz",         // input particles/grid, relative to this config
   "isMPM": true,                       // false = particles do not move
 
-  "n_time_it": 7000,              // number of steps in this run
+  "n_time_it": 19000,              // number of steps in this run
   "n_ext_it": 100,                     // max staggered iterations per step (static only)
   "n_int_it": 100,                     // max Newton iterations of elasticity (static only)
 
-  "export_every_steps": 50,          // export cadence outside the window
+  "export_every_steps": 100,          // export cadence outside the window
   "export_window_every": 10,           // export cadence inside [tstart, tstop]
   "export_every_step_tstart": -1,      // window start step (-1 = no window)
   "export_every_step_tstop": -1,       // window end step
@@ -34,12 +34,15 @@
   "tol_ph": 1.0e-6,                    // phase-field convergence tolerance (static only)
   "tol_el": 1.0e-5,                    // elasticity convergence tolerance (static only)
 
-  "start_step": 18000,                   // > 0 restarts from DATA_restart_step_<n>.json
+  "start_step": 0,                   // > 0 restarts from DATA_restart_step_<n>.json
 
   "update_particle_volume": true,      // update V_p with the deformation
-  "k_p_override": 1.0e-6,              // residual stiffness k in g = (1-k)c^2 + k (0 = keep file value)
+  "k_p_override": 0,              // residual stiffness k in g = (1-k)c^2 + k (0 = keep file value)
   "gravity_ramp_steps": 3000,           // steps to ramp gravity linearly to full (0 = no ramp)
   "min_nodal_volume_frac": 0.0,        // drop nodes with support below this fraction of a cell (0 = off)
   "freeze_history": false,             // keep H_p as read (prescribed, non-propagating crack)
-  "water_pressure": false              // water in the crack, transient + phase field only
+  "water_pressure": false ,            // water in the crack, transient + phase field only
+  "pf_driver": "spectral_strain", // "spectral strain" "tensile_stress" or "tensile_stress_threshold"
+  "pf_zeta": 1.0                      // zeta in the tensile stress threshold (1 = no effect)
+
 }

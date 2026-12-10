@@ -29,6 +29,8 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH ${DEPS_PREFIX})
 find_package(UMFPACK REQUIRED CONFIG)
 find_package(CHOLMOD REQUIRED CONFIG)
+# linked directly: main() sets its thread count
+find_library(OPENBLAS_LIB openblas PATHS ${DEPS_PREFIX}/lib NO_DEFAULT_PATH REQUIRED)
 
 # --- Library sources: quadgrid, skipping files with main() ---
 set(LIB_SOURCES "")
@@ -62,7 +64,7 @@ target_link_libraries(twinfall_core PUBLIC
 
 # --- The executable ---
 add_executable(${PROJECT_NAME} ${PROJECT_SOURCE_DIR}/src/main.cpp)
-target_link_libraries(${PROJECT_NAME} PRIVATE twinfall_core)
+target_link_libraries(${PROJECT_NAME} PRIVATE twinfall_core ${OPENBLAS_LIB})
 
 # --- Test suite (GoogleTest, from the submodule): cmake -DTWINFALL_TESTS=ON ---
 option(TWINFALL_TESTS "Build the test suite" OFF)

@@ -143,6 +143,12 @@ void apply_k_p_override(particles_t& ptcls, double k_p_override);
 // so that a run restarted mid-ramp resumes at the load level it left off at.
 double gravity_load_factor(int current_step, int gravity_ramp_steps);
 
+// Multiplier of the prescribed displacement increment at a global step (RunConfig
+// bc_increment_schedule), and its sum over steps 1..step: the imposed displacement after
+// that step, in units of node_info_val. Empty schedule: 1 and step.
+double bc_increment_factor(int step, const std::vector<std::pair<int, double>>& schedule);
+double bc_increment_accumulated(int step, const std::vector<std::pair<int, double>>& schedule);
+
 // ---------------------------------------------------------------------------
 //  Grid bookkeeping and diagnostics
 // ---------------------------------------------------------------------------

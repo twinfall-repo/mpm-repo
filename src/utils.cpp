@@ -592,6 +592,21 @@ double gravity_load_factor(int current_step, int gravity_ramp_steps) {
                          static_cast<double>(gravity_ramp_steps));
 }
 
+double bc_increment_factor(int step, const std::vector<std::pair<int, double>>& schedule) {
+    double factor = 1.0;
+    for (const auto& [first, f] : schedule) {
+        if (first > step) break;
+        factor = f;
+    }
+    return factor;
+}
+
+double bc_increment_accumulated(int step, const std::vector<std::pair<int, double>>& schedule) {
+    double sum = 0.0;
+    for (int s = 1; s <= step; ++s) sum += bc_increment_factor(s, schedule);
+    return sum;
+}
+
 // ---------------------------------------------------------------------------
 //  Grid bookkeeping and diagnostics
 // ---------------------------------------------------------------------------
@@ -830,7 +845,7 @@ void export_state(const particles_t& ptcls,
                   int step) {
     // Material constants do not change during a run: write them only in the initial frame
     static const std::set<std::string> constant_fields = {
-        "Young_p", "Poisson_p", "rho_p", "Gc_p", "Gc_II_p", "ell0_p"};
+        "Young_p", "Poisson_p", "rho_p", "Gc_p", "Gc_II_p", "ell0_p", "sigmac_p", "zeta_p"};
     std::vector<std::string> particle_fields = settings.particle_fields_to_export;
     if (step != settings.start_step) {
         particle_fields.erase(

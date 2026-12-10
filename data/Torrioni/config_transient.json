@@ -16,8 +16,8 @@
   "n_ext_it": 100,
   "n_int_it": 100,
 
-  "export_every_steps": 50,
-  "export_window_every": 50,
+  "export_every_steps": 10,
+  "export_window_every": 10,
   "export_every_step_tstart": -1,
   "export_every_step_tstop": -1,
   "restart_every_steps": 100,
@@ -35,6 +35,6 @@
   "gravity_ramp_steps": 0,
   "min_nodal_volume_frac": 0.05,
   "freeze_history": false,
-  "pf_driver": "tensile_stress",
+  "pf_driver": "tensile_stress_threshold",
   "water_pressure": false
 }

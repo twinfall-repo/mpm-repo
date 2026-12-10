@@ -30,15 +30,25 @@ inline LoadDirection parse_load_direction(const std::string& value) {
     throw std::runtime_error("load_direction must be \"x\" or \"y\", got \"" + value + "\"");
 }
 
-// Driving force of the phase field. Written in the config as "spectral_strain" or "tensile_stress".
+// Driving force of the phase field. Written in the config as "spectral_strain", "tensile_stress"
+// or "tensile_stress_threshold".
 //   SpectralStrain: psi+ of the spectral split of the strain (Miehe et al. 2010).
 //   TensileStress:  <sigma1>^2 / (2E) of the undamaged stress (no damage in compression).
-enum class PhaseFieldDriver { SpectralStrain, TensileStress };
+//   TensileStressThreshold: same history, phase field (1 + zeta <H/psi_c - 1>) c - 4 l0^2 lap c = 1,
+//                   psi_c = sigma_c^2/(2E) (Miehe, Schaenzel, Ulmer 2015, eqs. 19, 62).
+enum class PhaseFieldDriver { SpectralStrain, TensileStress, TensileStressThreshold };
 
 inline PhaseFieldDriver parse_pf_driver(const std::string& value) {
     if (value == "spectral_strain") return PhaseFieldDriver::SpectralStrain;
     if (value == "tensile_stress") return PhaseFieldDriver::TensileStress;
-    throw std::runtime_error("pf_driver must be \"spectral_strain\" or \"tensile_stress\", got \"" + value + "\"");
+    if (value == "tensile_stress_threshold") return PhaseFieldDriver::TensileStressThreshold;
+    throw std::runtime_error("pf_driver must be \"spectral_strain\", \"tensile_stress\" or "
+                             "\"tensile_stress_threshold\", got \"" + value + "\"");
+}
+
+// History field from <sigma1>^2/(2E) of the undamaged stress
+inline bool uses_tensile_stress(PhaseFieldDriver d) {
+    return d == PhaseFieldDriver::TensileStress || d == PhaseFieldDriver::TensileStressThreshold;
 }
 
 // =============================================================================
@@ -124,6 +134,12 @@ struct RunConfig {
     // collapse), the run stops converging at the critical lambda, which is the result, not a
     // solver failure to be tuned away. N then sets the resolution on that critical value.
     int gravity_ramp_steps{};
+
+    // Multiplier of the prescribed displacement increments (node_info_val), piecewise constant:
+    // entries [first_step, factor], strictly increasing first_step >= 1, factor > 0; the factor
+    // of the last entry with first_step <= step applies, 1 before the first entry. Keyed on the
+    // global step, so restarts resume on the same path. Optional key, default empty (factor 1).
+    std::vector<std::pair<int, double>> bc_increment_schedule{};
 
     // Smallest nodal support volume, as a fraction of a grid cell (hx*hy), for which a node is
     // given free elasticity DOFs. MPM activates a node whenever a particle's cell touches it, so
@@ -255,7 +271,24 @@ inline void load_config(RunConfig& s, const nlohmann::json& j) {
     j.at("water_pressure").get_to(s.water_pressure);
     if (j.contains("track_conditioning")) j.at("track_conditioning").get_to(s.track_conditioning);
     if (j.contains("aggregate_weak_nodes")) j.at("aggregate_weak_nodes").get_to(s.aggregate_weak_nodes);
+    if (j.contains("bc_increment_schedule")) {
+        s.bc_increment_schedule.clear();
+        for (const auto& e : j.at("bc_increment_schedule")) {
+            if (!e.is_array() || e.size() != 2)
+                throw std::runtime_error("bc_increment_schedule entries must be [first_step, factor]");
+            const int first = e.at(0).get<int>();
+            const double factor = e.at(1).get<double>();
+            if (first < 1) throw std::runtime_error("bc_increment_schedule: first_step must be >= 1");
+            if (!(factor > 0.0)) throw std::runtime_error("bc_increment_schedule: factor must be > 0");
+            if (!s.bc_increment_schedule.empty() && first <= s.bc_increment_schedule.back().first)
+                throw std::runtime_error("bc_increment_schedule: first_step must be strictly increasing");
+            s.bc_increment_schedule.emplace_back(first, factor);
+        }
+    }
     if (j.contains("pf_driver")) s.pf_driver = parse_pf_driver(j.at("pf_driver").get<std::string>());
+    // zeta is read per particle (zeta_p in the data file), where the crack seeding is built with it
+    if (j.contains("pf_zeta"))
+        throw std::runtime_error("pf_zeta is no longer a config key: zeta is read from zeta_p in the data file");
 
     if (s.water_pressure) {
         std::vector<std::string> missing_water;
@@ -565,6 +598,14 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
               << (settings.gravity_ramp_steps > 0
                       ? "linear over " + std::to_string(settings.gravity_ramp_steps) + " step(s)"
                       : std::string("none (full body force from step 1)")) << "\n"
+              << "Prescribed increment schedule        : ";
+    if (settings.bc_increment_schedule.empty()) {
+        std::cout << "none (factor 1 at every step)";
+    } else {
+        for (const auto& [first, factor] : settings.bc_increment_schedule)
+            std::cout << "x" << factor << " from step " << first << "; ";
+    }
+    std::cout << "\n"
               << "Min nodal support for a free DOF     : "
               << (settings.min_nodal_volume_frac > 0.0
                       ? std::to_string(settings.min_nodal_volume_frac) + " of a cell"
@@ -577,7 +618,10 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
                   : settings.freeze_history ? "frozen (as read from the input)" : "evolving") << "\n"
               << "Phase-field driving force             : "
               << (settings.pf_driver == PhaseFieldDriver::TensileStress
-                      ? "tensile stress <sigma1>^2/(2E)" : "spectral split of the strain") << "\n"
+                      ? "tensile stress <sigma1>^2/(2E)"
+                  : settings.pf_driver == PhaseFieldDriver::TensileStressThreshold
+                      ? std::string("tensile stress with threshold sigma_c (sigmac_p, zeta_p)")
+                      : std::string("spectral split of the strain")) << "\n"
               << "Water pressure in the crack           : "
               << (settings.water_pressure
                       ? "level " + std::to_string(settings.water_level_start) + " -> "

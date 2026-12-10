@@ -4,9 +4,12 @@
 #include <Eigen/Sparse>
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
+#include <Eigen/CholmodSupport>
+#include <cstdint>
 #include <iostream>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <string>
 
 class LinearSolver {
@@ -54,7 +57,21 @@ public:
                           int time_step,
                           const std::string& output_dir);
 
+    // Frees the cached Cholesky factors (call at the end of a time step: they hold the
+    // memory of a full factor between solves)
+    void release_factorizations() { cholesky_cache_.clear(); }
+
 private:
+    // Per problem: the CHOLMOD symbolic analysis is redone only when the sparsity pattern
+    // changes; otherwise only the numerical factorization is computed
+    struct CholeskyCache {
+        std::unique_ptr<Eigen::CholmodSupernodalLLT<Eigen::SparseMatrix<double>>> llt;
+        Eigen::Index n = -1;
+        Eigen::Index nnz = -1;
+        std::uint64_t pattern_hash = 0;
+    };
+    std::map<std::string, CholeskyCache> cholesky_cache_;
+
     // Cholesky is tried only if |K - K^T| / |K| is below this, since CHOLMOD reads one triangle
     static constexpr double symmetry_rel_tol_ = 1e-12;
     // Cholesky solution accepted if |K x - f| / (|K| |x| + |f|) is below this
@@ -75,7 +92,8 @@ private:
                       const Eigen::VectorXd& f,
                       Eigen::VectorXd& x,
                       std::string& reason,
-                      bool estimate);
+                      bool estimate,
+                      const std::string& prob_name);
 
     Strategy strategy_ = Strategy::LDLT_FIRST;
     std::map<std::string, int> cholesky_skipped_at_step_;

@@ -32,9 +32,12 @@ HangingDomain = regions.rect([ceiling_width/2, y_junction + ceiling_thickness/2]
               + regions.rect([ceiling_width/2, y_block + neck_height/2], [neck_width, neck_height]) ...
               + regions.rect([ceiling_width/2, fall_height + block_length/2], [block_width, block_length]);
 
-% Material properties (E in kN/m^2, rho in t/m^3)
+% Material properties (E, sigma_c in kN/m^2, rho in t/m^3)
+% sigma_c (pf_driver = "tensile_stress_threshold") from psi_c = Gc/(4*l0): with zeta = 1 the
+% level-2 reaction zeta*(H/psi_c - 1) has the AT2 slope 4*l0*H/Gc. Gc 0.048, l0 3/80 m
+% give psi_c = 0.32 kN/m^2 and sigma_c = sqrt(2*E*psi_c) = 253 kN/m^2
 MATERIAL = struct(...
-    'chalk', struct('E', 1e5, 'nu', 0.24, 'rho', 1.7));
+    'chalk', struct('E', 1e5, 'nu', 0.24, 'rho', 1.7, 'sigma_c', 253));
 
 % Strongly imposed boundary conditions (on grid nodes)
 % top = upper face of the ceiling, left/right = its lateral faces, bottom = floor
@@ -47,11 +50,12 @@ BOUNDARY_S = struct('fix_top_x', true, 'fix_top_y', true, ...
 PHASE_FIELD = struct('length_scale', 3*cell_size, 'degradation', 0, 'energy_release', 4.8e-2, ...
     'GcII_over_GcI', 1);
 
-% Pre-existing crack induced by an initial history field along a polyline:
-%       H_0(x) = B*Gc/(4*l0)*(1 - d(x)/l0)  if d(x) <= l0, else 0
-%       with d(x) the distance from the polyline CRACK.points.
-%       Gc/(4*l0) is the H that yields c = 1/2, so B >> 1 gives c_min ~ 1/(1+B).
-CRACK = struct('enabled', true, 'B', 1e2);
+% Pre-existing crack induced by an initial history field along a polyline,
+% s(x) = 1 - d(x)/l0 for d(x) <= l0 (d = distance from CRACK.points), H_0 = 0 elsewhere:
+%   seeding 'at2'      : H_0 = B*Gc/(4*l0)*s             (pf_driver tensile_stress / spectral_strain)
+%   seeding 'threshold': H_0 = psi_c*(1 + B*s/zeta)      (tensile_stress_threshold, zeta = pf_zeta)
+% Both give c_min ~ 1/(1+B) on the crack line.
+CRACK = struct('enabled', true, 'B', 1e2, 'seeding', 'threshold', 'zeta', 1);
 crack_length   = 0.4;      % m, from the left corner of the neck-ceiling junction
 crack_tilt_deg = 0;        % deg from horizontal, >0 = tip towards the ceiling
 % n-by-2 [x y], vertices in order along the crack
@@ -155,14 +159,20 @@ if CRACK.enabled
     l0 = PHASE_FIELD.length_scale;
     Gc = PHASE_FIELD.energy_release;
 
-    % Gc/(4*l0) is the history value that gives c = 1/2 for this solver
-    % (phase-field eq. reads (1 + 4*l0*(1-k)*H/Gc)*c - 4*l0^2*lap(c) = 1),
-    % so B sets how broken the crack is: c_min ~ 1/(1 + B).
     in_band = d_crack <= l0;
-    H_init(in_band) = CRACK.B * Gc / (4 * l0) * (1 - d_crack(in_band) / l0);
+    s_band = 1 - d_crack(in_band) / l0;
+    switch CRACK.seeding
+        case 'at2'
+            H_init(in_band) = CRACK.B * Gc / (4 * l0) * s_band;
+        case 'threshold'
+            psi_c = MATERIAL.chalk.sigma_c^2 / (2 * MATERIAL.chalk.E);
+            H_init(in_band) = psi_c * (1 + CRACK.B * s_band / CRACK.zeta);
+        otherwise
+            error('CRACK.seeding must be ''at2'' or ''threshold''');
+    end
 
-    fprintf('History-field crack: %d particles seeded, max H_0 = %.3e\n', ...
-        sum(in_band), max(H_init));
+    fprintf('History-field crack (%s seeding): %d particles seeded, max H_0 = %.3e\n', ...
+        CRACK.seeding, sum(in_band), max(H_init));
 end
 
 figure
@@ -252,6 +262,7 @@ DATA = struct(...
         "k_p", PHASE_FIELD.degradation * ones(NP,1), ...
         "Gc_p", PHASE_FIELD.energy_release * ones(NP,1), ...
         "Gc_II_p", PHASE_FIELD.GcII_over_GcI * PHASE_FIELD.energy_release * ones(NP,1), ...
+        "sigmac_p", MATERIAL.chalk.sigma_c * ones(NP,1), ...
         "H_p", H_init, ...
         "H_I_p", H_I_init, ...
         "H_II_p", H_II_init, ...

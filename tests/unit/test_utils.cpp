@@ -75,6 +75,24 @@ TEST(GravityLoadFactor, NoRampIsFullLoad) {
     EXPECT_DOUBLE_EQ(gravity_load_factor(1, -3), 1.0);
 }
 
+// Piecewise-constant multiplier: 1 before the first entry, then the last entry reached.
+TEST(BcIncrementFactor, PiecewiseConstant) {
+    const std::vector<std::pair<int, double>> sched{{3, 10.0}, {6, 1.0}};
+    EXPECT_DOUBLE_EQ(bc_increment_factor(1, sched), 1.0);
+    EXPECT_DOUBLE_EQ(bc_increment_factor(3, sched), 10.0);
+    EXPECT_DOUBLE_EQ(bc_increment_factor(5, sched), 10.0);
+    EXPECT_DOUBLE_EQ(bc_increment_factor(6, sched), 1.0);
+    EXPECT_DOUBLE_EQ(bc_increment_factor(100, sched), 1.0);
+}
+
+// Accumulated displacement: 1 + 1 + 10 + 10 + 10 + 1 + 1 after step 7; empty schedule gives step.
+TEST(BcIncrementFactor, Accumulated) {
+    const std::vector<std::pair<int, double>> sched{{3, 10.0}, {6, 1.0}};
+    EXPECT_DOUBLE_EQ(bc_increment_accumulated(0, sched), 0.0);
+    EXPECT_DOUBLE_EQ(bc_increment_accumulated(7, sched), 34.0);
+    EXPECT_DOUBLE_EQ(bc_increment_accumulated(7, {}), 7.0);
+}
+
 // CSV logs, in a folder of their own.
 class CsvLog : public TempDir {};
 
