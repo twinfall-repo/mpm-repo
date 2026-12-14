@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
     /*==================================
                 RUN CONFIGURATION
     ====================================*/
-    // Command-line / config-file / restart-checkpoint resolution and creation of the per-run
+    // Config-file / restart-checkpoint resolution and creation of the per-run
     // RUN_<timestamp>/ output folder all happen in resolve_run_settings() (see RunConfig.h).
     RunConfig settings;
     try {
@@ -161,14 +161,27 @@ int main(int argc, char** argv) {
     const nlohmann::json grid_properties = jfile["grid_properties"];
     jfile = nullptr;
 
-    //  Open CSV files for residuals and write zero initial entry only for a fresh run (not a restart).
-    std::ofstream res_el_out = open_csv_log(settings.output_dir + "residuals_elasticity.csv",
-                                            "step,ext_it,int_it,res_norm");
-    std::ofstream res_ph_out = open_csv_log(settings.output_dir + "residuals_phasefield.csv",
-                                            "step,ext_it,res_norm");
-    std::ofstream eq_defect_out = open_csv_log(settings.output_dir + "equilibrium_defect.csv",
-                                               "step,load_factor_prev,defect_norm,f_ext_norm,defect_rel");
-    if (settings.start_step == 0) {
+    //  CSV logs, opened only where they get data: the residuals and the equilibrium defect are
+    //  of the quasi-static solver; writes to a stream left closed are no-ops.
+    std::ofstream res_el_out, res_ph_out, eq_defect_out;
+    if (!settings.is_transient) {
+        res_el_out = open_csv_log(settings.output_dir + "residuals_elasticity.csv",
+                                  "step,ext_it,int_it,res_norm");
+        eq_defect_out = open_csv_log(settings.output_dir + "equilibrium_defect.csv",
+                                     "step,load_factor_prev,defect_norm,f_ext_norm,defect_rel");
+        if (settings.is_phase_field)
+            res_ph_out = open_csv_log(settings.output_dir + "residuals_phasefield.csv",
+                                      "step,ext_it,res_norm");
+    }
+
+    // The load path is the reaction where a displacement is imposed (weak_bc_x/y = 1): without
+    // one it is zero, and it is neither computed nor written.
+    const auto& weak_bc_x_p = ptcls.iprops.at("weak_bc_x");
+    const auto& weak_bc_y_p = ptcls.iprops.at("weak_bc_y");
+    const bool has_imposed_displacement =
+        std::any_of(weak_bc_x_p.begin(), weak_bc_x_p.end(), [](auto v) { return v == 1; })
+        || std::any_of(weak_bc_y_p.begin(), weak_bc_y_p.end(), [](auto v) { return v == 1; });
+    if (has_imposed_displacement && settings.start_step == 0) {
         append_load_path_row(settings.output_dir, 0, 0.0);
     }
 
@@ -867,16 +880,18 @@ int main(int argc, char** argv) {
 
         const auto t_loadpath_total_start = clock::now();
         {
+            // always computed: it also fills the nodal forces f_tot_*_g / f_inc_*_g for export
             const double F_load = compute_load_path_force(
                 ptcls, grid_vars, particle_Bmatrices,
                 committed_stress_state.sxx, committed_stress_state.syy, committed_stress_state.sxy,
                 num_nodes, settings.load_direction,
                 F_load_top_accumulated_x, F_load_top_accumulated_y);
 
-            std::cout << "  F_load top: "
-                      << std::scientific << std::setprecision(6) << F_load << "\n";
-
-            append_load_path_row(settings.output_dir, current_step, F_load);
+            if (has_imposed_displacement) {
+                std::cout << "  F_load top: "
+                          << std::scientific << std::setprecision(6) << F_load << "\n";
+                append_load_path_row(settings.output_dir, current_step, F_load);
+            }
 
             if (log_reaction) {
                 // f_tot_{x,y}_g: internal nodal force of the current stress, filled just above

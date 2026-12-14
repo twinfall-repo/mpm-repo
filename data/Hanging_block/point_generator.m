@@ -2,9 +2,6 @@
 % Block hanging from a ceiling by a short neck, small crack at the junction, loaded by its own weight
 %clear; clc;
 
-% MeshToolbox (repo root) and its subfolders, located relative to this script
-addpath(genpath(fullfile(fileparts(mfilename('fullpath')), '..', '..', 'MeshToolbox_2022d')));
-
 %% =============================================================================
 %%                              CONFIGURATION
 %% =============================================================================
@@ -28,12 +25,17 @@ y_junction = y_block + neck_height;                  % neck-ceiling junction
 x_neck     = (ceiling_width - neck_width) / 2;       % left side of the neck
 x_block    = (ceiling_width - block_width) / 2;      % left side of the block
 
-HangingDomain = regions.rect([ceiling_width/2, y_junction + ceiling_thickness/2], [ceiling_width, ceiling_thickness]) ...
-              + regions.rect([ceiling_width/2, y_block + neck_height/2], [neck_width, neck_height]) ...
-              + regions.rect([ceiling_width/2, fall_height + block_length/2], [block_width, block_length]);
+% Domain = union of three rectangles (center, size); its outline is closed for plotting
+rect = @(c, s) polyshape(c(1) + s(1)/2*[-1 1 1 -1], c(2) + s(2)/2*[-1 -1 1 1]);
+HangingDomain = union([rect([ceiling_width/2, y_junction + ceiling_thickness/2], [ceiling_width, ceiling_thickness]), ...
+                       rect([ceiling_width/2, y_block + neck_height/2], [neck_width, neck_height]), ...
+                       rect([ceiling_width/2, fall_height + block_length/2], [block_width, block_length])]);
+border_x = HangingDomain.Vertices([1:end, 1], 1);
+border_y = HangingDomain.Vertices([1:end, 1], 2);
 
 % Material properties (E, sigma_c in kN/m^2, rho in t/m^3)
-% sigma_c (pf_driver = "tensile_stress_threshold") from psi_c = Gc/(4*l0): with zeta = 1 the
+% sigma_c is used only by the 'threshold' seeding (see CRACK below).
+% sigma_c from psi_c = Gc/(4*l0): with zeta = 1 the
 % level-2 reaction zeta*(H/psi_c - 1) has the AT2 slope 4*l0*H/Gc. Gc 0.048, l0 3/80 m
 % give psi_c = 0.32 kN/m^2 and sigma_c = sqrt(2*E*psi_c) = 253 kN/m^2
 MATERIAL = struct(...
@@ -52,10 +54,11 @@ PHASE_FIELD = struct('length_scale', 3*cell_size, 'degradation', 0, 'energy_rele
 
 % Pre-existing crack induced by an initial history field along a polyline,
 % s(x) = 1 - d(x)/l0 for d(x) <= l0 (d = distance from CRACK.points), H_0 = 0 elsewhere:
-%   seeding 'at2'      : H_0 = B*Gc/(4*l0)*s             (pf_driver tensile_stress / spectral_strain)
-%   seeding 'threshold': H_0 = psi_c*(1 + B*s/zeta)      (tensile_stress_threshold, zeta = pf_zeta)
+%   seeding 'at2'      : H_0 = B*Gc/(4*l0)*s             (the AT2 model of this code)
+%   seeding 'threshold': H_0 = psi_c*(1 + B*s/zeta)      (only for a tensile-stress-threshold
+%                        driver, not in this version of the code)
 % Both give c_min ~ 1/(1+B) on the crack line.
-CRACK = struct('enabled', true, 'B', 1e2, 'seeding', 'threshold', 'zeta', 1);
+CRACK = struct('enabled', true, 'B', 1e2, 'seeding', 'at2', 'zeta', 1);
 crack_length   = 0.4;      % m, from the left corner of the neck-ceiling junction
 crack_tilt_deg = 0;        % deg from horizontal, >0 = tip towards the ceiling
 % n-by-2 [x y], vertices in order along the crack
@@ -77,14 +80,14 @@ if any(abs(rem([x_neck, x_block, neck_width, neck_height, block_width, ceiling_w
 end
 
 figure
-HangingDomain.draw
+plot(HangingDomain)
 axis equal
 
-DOMAIN.max_x=max(HangingDomain.Borders.X);
-DOMAIN.min_x=min(HangingDomain.Borders.X);
+DOMAIN.max_x=max(border_x);
+DOMAIN.min_x=min(border_x);
 
-DOMAIN.max_y=max(HangingDomain.Borders.Y);
-DOMAIN.min_y=min(HangingDomain.Borders.Y);
+DOMAIN.max_y=max(border_y);
+DOMAIN.min_y=min(border_y);
 
 % Setup computational grid: from the floor to the top of the ceiling
 GRID = struct(...
@@ -131,8 +134,7 @@ W = repmat(jacobian * wref.', nCells, 1);
 gauss_weights = W(:);
 
 % Keep only points inside the boundary; apply the same mask to points and weights
-inside = inpolygon(mat_points(:,1), mat_points(:,2), ...
-                   HangingDomain.Borders.X, HangingDomain.Borders.Y);
+inside = inpolygon(mat_points(:,1), mat_points(:,2), border_x, border_y);
 mat_points    = mat_points(inside, :);
 gauss_weights = gauss_weights(inside);
 
@@ -223,7 +225,7 @@ fprintf('Strong BCs: %d top, %d bottom, %d left, %d right nodes\n', ...
     sum(top_nodes), sum(bottom_nodes), sum(left_nodes), sum(right_nodes));
 
 figure
-plot(HangingDomain.Borders.X, HangingDomain.Borders.Y, 'k-'); hold on
+plot(border_x, border_y, 'k-'); hold on
 plot(Xg(strong_bc_x==1), Yg(strong_bc_x==1), 'rs', 'MarkerSize', 5);
 plot(Xg(strong_bc_y==1), Yg(strong_bc_y==1), 'b.', 'MarkerSize', 5);
 axis equal; title('Nodes with strong BCs (red x, blue y)');

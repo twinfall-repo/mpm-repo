@@ -15,7 +15,7 @@
 //  Everything about a run's configuration lives in this one header:
 //    1. the RunConfig struct  — the schema (what a run is parameterized by)
 //    2. required_config_keys() / load_config()  — reading config.json
-//    3. resolve_run_settings()   — config + CLI + restart lookup + output folder
+//    3. resolve_run_settings()   — config + restart lookup + output folder
 //  main.cpp only ever calls resolve_run_settings().
 // =============================================================================
 
@@ -58,10 +58,10 @@ inline bool uses_tensile_stress(PhaseFieldDriver d) {
 //  fields are neutrally zero-initialized purely to avoid uninitialized reads.
 //  The single source of truth for every value is config.json (see repo root),
 //  which is required and must define every key below (load_config() errors if
-//  any key is missing). The CLI then overrides a few of them.
+//  any key is missing). Nothing is overridden from the command line.
 //
 //  data_dir / output_dir are the exception: they are not config keys, they are
-//  derived at startup (data_dir from data_file, output_dir = the RUN_<ts> folder).
+//  derived at startup (data_dir = the config's folder, output_dir = the RUN_<ts> folder).
 //
 //  ---------------------------------------------------------------------------
 //  TO ADD A NEW SETTING, update all four places (keep them in sync):
@@ -93,7 +93,7 @@ struct RunConfig {
     std::vector<std::string> grid_fields_to_export{};
 
     std::string data_file{};                         // input; required in config
-    std::string data_dir{};                          // derived from data_file at startup
+    std::string data_dir{};                          // the config's folder (the case folder)
     std::string output_dir{};                         // the per-run RUN_<timestamp>/ folder
 
     bool isMPM{};   // false = FEM, true = MPM
@@ -325,7 +325,7 @@ inline void load_config(RunConfig& s, const nlohmann::json& j) {
 }
 
 // =============================================================================
-//  3. Resolving a full run configuration (config file + CLI + restart lookup)
+//  3. Resolving a full run configuration (config file + restart lookup)
 // =============================================================================
 
 // Local time formatted as YYYYMMDD_HHMMSS, used to name the per-run output folder.
@@ -338,45 +338,46 @@ inline std::string run_timestamp() {
     return std::string(buf);
 }
 
-// Resolve a run's configuration from, in increasing precedence: the zero-initialized RunConfig
-// fields, the mandatory JSON config file (--config=, default config.json), and the CLI
-// (positional data_file / n_time_it / start_step / export_every, plus --k=). Also resolves the
-// restart checkpoint for a warm start and creates the per-run RUN_<timestamp>/ output folder,
-// copying the config and input DATA into it for provenance. Prints a run summary.
+// Step n of a checkpoint file name DATA_restart_step_<n>.json[.gz], or -1 for any other name.
+inline int checkpoint_step(const std::string& filename) {
+    const std::string prefix = "DATA_restart_step_";
+    if (filename.rfind(prefix, 0) != 0) return -1;
+    std::string rest = filename.substr(prefix.size());
+    for (const std::string suffix : {".json.gz", ".json"}) {
+        if (rest.size() > suffix.size()
+            && rest.compare(rest.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            rest.resize(rest.size() - suffix.size());
+            const bool digits = !rest.empty() && std::all_of(rest.begin(), rest.end(),
+                [](unsigned char c) { return std::isdigit(c) != 0; });
+            return digits ? std::stoi(rest) : -1;
+        }
+    }
+    return -1;
+}
+
+// Resolve a run's configuration from the mandatory JSON config file (--config=, default
+// config.json): the command line takes nothing else. Also resolves the restart checkpoint for a
+// warm start and creates the per-run RUN_<timestamp>/ output folder next to the config, copying
+// the config and input DATA into it for provenance. Prints a run summary.
 //
 // Throws std::runtime_error on any fatal error (after printing a specific message to stderr), so
 // the caller can just translate the exception into a non-zero exit code.
 inline RunConfig resolve_run_settings(int argc, char** argv) {
     RunConfig settings;
 
-    auto is_nonnegative_integer = [](const std::string& value) {
-        return !value.empty() && std::all_of(value.begin(), value.end(),
-                                              [](unsigned char c) { return std::isdigit(c) != 0; });
-    };
-
-    // Named flags are pulled out first so that they can appear anywhere on the command
-    // line without shifting the positional arguments below.
-    std::vector<std::string> pos_args;   // positional arguments only, pos_args[0] is argv[0]
     std::string config_path = "config.json";   // default; override with --config=<path>
-    bool config_from_cli = false;
-    bool k_override_from_cli = false;
-    double k_cli_value = 0.0;
-    for (int i = 0; i < argc; ++i) {
+    for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a.rfind("--config=", 0) == 0) {
             config_path = a.substr(9);
-            config_from_cli = true;
-        } else if (a.rfind("--k=", 0) == 0) {
-            k_override_from_cli = true;
-            k_cli_value = std::stod(a.substr(4));
         } else {
-            pos_args.push_back(a);
+            std::cerr << "ERROR: unknown argument '" << a << "'. The only argument is\n"
+                      << "  --config=<file>; set everything else in the config.\n";
+            throw std::runtime_error("unknown argument");
         }
     }
-    const int n_pos = static_cast<int>(pos_args.size());
 
-    // The JSON config is mandatory. It overrides the built-in fallback defaults, and the
-    // CLI (positional args and --k=) then overrides the config.
+    // The JSON config is mandatory and holds every run parameter.
     //
     // Each test case owns its config: data/<case>/config.json sits next to that case's
     // DATA.json. Point at one with --config=data/<case>/config.json, or cd into the case
@@ -404,20 +405,13 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
     // working directory: data/<case>/config.json says "DATA.json" and means the one next to it.
     // That makes a case directory self-contained and the working directory irrelevant, so the
     // same command works from the repo root, from build/, or from inside the case directory.
-    // (A data_file given on the command line is left alone: it was typed in a shell, so it is
-    // relative to the shell's working directory, which is what the user expects.)
+    const std::filesystem::path case_dir = std::filesystem::path(config_path).parent_path();
+    settings.data_dir = case_dir.empty() ? std::string() : case_dir.string() + "/";
     {
         const std::filesystem::path data_path(settings.data_file);
         if (data_path.is_relative()) {
-            const std::filesystem::path config_dir =
-                std::filesystem::path(config_path).parent_path();
-            settings.data_file = (config_dir / data_path).lexically_normal().string();
+            settings.data_file = (case_dir / data_path).lexically_normal().string();
         }
-    }
-
-    // CLI --k= wins over the config value.
-    if (k_override_from_cli) {
-        settings.k_p_override = k_cli_value;
     }
 
     // Checked here rather than where it is applied, so a bad value fails before the
@@ -428,101 +422,70 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
         throw std::runtime_error("k_p out of range");
     }
 
-    int arg_index = 1;
-    bool data_file_provided_via_cli = false;
-    if (n_pos > 1) {
-        const std::string& first_arg = pos_args[1];
-        if (!is_nonnegative_integer(first_arg)) {
-            settings.data_file = first_arg;
-            data_file_provided_via_cli = true;
-            arg_index = 2;
+    // Restart. A data_file that names a checkpoint must be the one of start_step (the step is
+    // only in the file name). Otherwise, with start_step > 0, the checkpoint of start_step is
+    // looked for in the case folder and in its RUN_*/ folders: it must be exactly one.
+    const int data_file_step =
+        checkpoint_step(std::filesystem::path(settings.data_file).filename().string());
+    if (data_file_step >= 0 && data_file_step != settings.start_step) {
+        std::cerr << "ERROR: data_file is the checkpoint of step " << data_file_step
+                  << " but start_step = " << settings.start_step << ".\n"
+                  << "  Set start_step to " << data_file_step << ".\n";
+        throw std::runtime_error("start_step does not match the checkpoint");
+    }
+    if (data_file_step < 0 && settings.start_step > 0) {
+        const std::filesystem::path search_root = case_dir.empty() ? "." : case_dir;
+        std::vector<std::filesystem::path> folders{search_root};
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(search_root, ec)) {
+            if (entry.is_directory(ec) && entry.path().filename().string().rfind("RUN_", 0) == 0)
+                folders.push_back(entry.path());
         }
-    }
+        std::sort(folders.begin() + 1, folders.end());
 
-    if (n_pos > arg_index) {
-        settings.n_time_it = std::stoi(pos_args[arg_index]);
-    }
-    if (n_pos > arg_index + 1) {
-        settings.start_step = std::stoi(pos_args[arg_index + 1]);
-    }
-    if (n_pos > arg_index + 2) {
-        settings.export_every_steps = std::max(1, std::stoi(pos_args[arg_index + 2]));
-    }
+        std::vector<std::string> matches;
+        std::vector<std::pair<std::string, std::vector<int>>> available;   // folder -> steps
+        for (const auto& folder : folders) {
+            std::vector<int> steps;
+            for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                const int step = checkpoint_step(entry.path().filename().string());
+                if (step < 0) continue;
+                steps.push_back(step);
+                if (step == settings.start_step) matches.push_back(entry.path().string());
+            }
+            if (!steps.empty()) {
+                std::sort(steps.begin(), steps.end());
+                available.emplace_back(folder.string(), steps);
+            }
+        }
 
-    auto last_slash = settings.data_file.find_last_of("/");
-    if (last_slash != std::string::npos) {
-        settings.data_dir = settings.data_file.substr(0, last_slash + 1);
-    }
-
-    if (!data_file_provided_via_cli && settings.start_step > 0) {
-        // Checkpoints are .json.gz; plain .json is still accepted for older ones
-        const std::string exact_restart_stem =
-            settings.data_dir + "DATA_restart_step_" + std::to_string(settings.start_step);
-
-        if (std::filesystem::exists(exact_restart_stem + ".json.gz")) {
-            settings.data_file = exact_restart_stem + ".json.gz";
-        } else if (std::filesystem::exists(exact_restart_stem + ".json")) {
-            settings.data_file = exact_restart_stem + ".json";
+        if (matches.size() == 1) {
+            settings.data_file = matches.front();
+            std::cout << "Restart from: " << settings.data_file << "\n";
+        } else if (matches.size() > 1) {
+            std::cerr << "ERROR: " << matches.size() << " checkpoints of step "
+                      << settings.start_step << ":\n";
+            for (const auto& m : matches) std::cerr << "    " << m << "\n";
+            std::cerr << "  Set data_file in the config to the one to restart from.\n";
+            throw std::runtime_error("ambiguous restart checkpoint");
         } else {
-            const std::string restart_prefix = "DATA_restart_step_";
-            int best_step = -1;
-            std::string best_file;
-
-            std::error_code iter_ec;
-            for (const auto& entry : std::filesystem::directory_iterator(settings.data_dir, iter_ec)) {
-                if (iter_ec) {
-                    break;
-                }
-
-                std::error_code type_ec;
-                if (!entry.is_regular_file(type_ec) || type_ec) {
-                    continue;
-                }
-
-                const std::string filename = entry.path().filename().string();
-                if (filename.rfind(restart_prefix, 0) != 0) {
-                    continue;
-                }
-                const auto ends_with = [&](const std::string& s) {
-                    return filename.size() > restart_prefix.size() + s.size()
-                        && filename.compare(filename.size() - s.size(), s.size(), s) == 0;
-                };
-                const std::string restart_suffix = ends_with(".json.gz") ? ".json.gz"
-                                                 : ends_with(".json")    ? ".json" : "";
-                if (restart_suffix.empty()) {
-                    continue;
-                }
-
-                const std::string step_str = filename.substr(
-                    restart_prefix.size(),
-                    filename.size() - restart_prefix.size() - restart_suffix.size());
-
-                if (!is_nonnegative_integer(step_str)) {
-                    continue;
-                }
-
-                const int step = std::stoi(step_str);
-                if (step <= settings.start_step && step > best_step) {
-                    best_step = step;
-                    best_file = entry.path().string();
-                }
-            }
-
-            if (best_step >= 0) {
-                settings.data_file = best_file;
-                if (best_step != settings.start_step) {
-                    std::cout << "Warning: requested restart step " << settings.start_step
-                              << " not found. Falling back to latest available checkpoint at step "
-                              << best_step << ".\n";
-                    settings.start_step = best_step;
-                }
-            } else {
-                std::cerr << "ERROR: start_step = " << settings.start_step
-                          << " but no checkpoint DATA_restart_step_<n>.json[.gz] with n <= "
-                          << settings.start_step << " in " << settings.data_dir << "\n"
-                          << "  Copy the checkpoint there, or set start_step to 0 for a fresh run.\n";
+            std::cerr << "ERROR: start_step = " << settings.start_step << " but no checkpoint "
+                      << "DATA_restart_step_" << settings.start_step << ".json[.gz] in "
+                      << search_root.string() << " or its RUN_*/ folders.\n";
+            if (available.empty()) {
+                std::cerr << "  There are no checkpoints there: set start_step to 0 for a fresh run.\n";
                 throw std::runtime_error("no restart checkpoint");
+            } else {
+                std::cerr << "  Checkpoints there (folder: steps):\n";
+                for (const auto& [folder, steps] : available) {
+                    std::cerr << "    " << folder << ":";
+                    for (int s : steps) std::cerr << " " << s;
+                    std::cerr << "\n";
+                }
             }
+            std::cerr << "  Set start_step to one of these, or to 0 for a fresh run.\n";
+            throw std::runtime_error("no restart checkpoint");
         }
     }
 
@@ -545,10 +508,10 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
     settings.export_window_every  = std::max(1, settings.export_window_every);
     settings.restart_window_every = std::max(1, settings.restart_window_every);
 
-    // Fresh per-run output folder RUN_<timestamp>/ inside the input data_dir. Every output
-    // (visualization, residuals, load path, restart checkpoints) is written here, while inputs
-    // are still read from data_dir. This keeps each run self-contained: no two runs can ever
-    // clobber or interleave into each other's output files.
+    // Fresh per-run output folder RUN_<timestamp>/ in the case folder (the config's folder, also
+    // when data_file is a checkpoint inside another RUN_ folder). Every output (visualization,
+    // residuals, load path, restart checkpoints) is written here. This keeps each run
+    // self-contained: no two runs can ever clobber or interleave into each other's output files.
     settings.output_dir = settings.data_dir + "RUN_" + run_timestamp() + "/";
     {
         std::error_code ec;
@@ -570,8 +533,10 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
         }
         cp_ec.clear();
         if (std::filesystem::exists(settings.data_file)) {
-            const std::string data_base =
-                std::filesystem::path(settings.data_file).filename().string();
+            // A checkpoint input is copied as input_DATA_restart_step_<n>: under its own name the
+            // copy would be found by the restart lookup as a second checkpoint of step n.
+            std::string data_base = std::filesystem::path(settings.data_file).filename().string();
+            if (checkpoint_step(data_base) >= 0) data_base = "input_" + data_base;
             std::filesystem::copy_file(settings.data_file, settings.output_dir + data_base,
                                        std::filesystem::copy_options::overwrite_existing, cp_ec);
         }

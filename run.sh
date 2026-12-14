@@ -26,10 +26,8 @@ list_cases() {
 print_usage() {
         cat <<EOF
 Usage:
-  ./run.sh CASE [--static|--transient] [N_STEPS] [START_STEP]
-    ./run.sh CASE [N_STEPS] [START_STEP] [EXPORT_EVERY]
-  ./run.sh CASE [N_STEPS] [START_STEP] [DATA_FILE]
-    ./run.sh CASE [N_STEPS] [START_STEP] [DATA_FILE] [EXPORT_EVERY]
+  ./run.sh CASE [--static|--transient]
+  ./run.sh path/to/config.json
   ./run.sh --build    only configure and build, no run
   ./run.sh --test [CTEST_ARGS]   build and run the test suite (e.g. --test -L unit)
 
@@ -38,24 +36,19 @@ Arguments:
                 May also be a direct path to a config file.
     --static    Use data/CASE/config_static.json instead of config.json
     --transient Use data/CASE/config_transient.json instead of config.json
-    N_STEPS     Number of steps to run in this execution (default: from the case config)
-    START_STEP  Starting global step index for output naming/restart (default: from the case config)
-        EXPORT_EVERY  Export visualization every N steps (default: from the case config)
-    DATA_FILE   Optional explicit input JSON file override
 
-Automatic input file selection:
-    If DATA_FILE is not provided, the data_file key in the case config is used. Paths in a
-    config are relative to that config file, so data/<case>/config.json says "DATA.json".
+Everything else (input file, number of steps, start step, output cadence) is set in the
+config. Paths in a config are relative to that config file. To restart, set start_step in
+the config: the checkpoint of that step is looked for in data/CASE/ and its RUN_*/ folders.
 
 Available cases:
 $(list_cases)
 
 Examples:
     ./run.sh kakouris_1
-    ./run.sh kakouris_1 10 0
     ./run.sh Torrioni --static
     ./run.sh Torrioni --transient
-    ./run.sh Test00_square_gravity_and_compression 100 100
+    ./run.sh Hanging_block --static
 EOF
 }
 
@@ -148,7 +141,7 @@ done
 set -- "${POSITIONAL[@]}"
 
 # The first argument selects the test case, either by name under data/ or as a path to a
-# config file. Consumed here so the positional arguments below keep their existing meaning.
+# config file.
 if [[ -n "${MODE}" ]]; then
     if [[ -z "${1:-}" || ! -d "${SCRIPT_DIR}/data/$1" ]]; then
         echo "Error: --${MODE} needs a test case name under data/ as first argument."
@@ -176,7 +169,7 @@ if [[ -z "${CONFIG_FILE}" ]]; then
     else
         echo "Error: no test case given."
     fi
-    echo "Usage: ./run.sh CASE [N_STEPS] [START_STEP] [EXPORT_EVERY]"
+    echo "Usage: ./run.sh CASE [--static|--transient]"
     echo "Available cases:"
     list_cases
     exit 1
@@ -187,121 +180,14 @@ if [[ ! -f "${CONFIG_FILE}" ]]; then
     exit 1
 fi
 
-is_integer() {
-    [[ "$1" =~ ^[0-9]+$ ]]
-}
-
-N_STEPS="100"
-START_STEP="0"
-EXPORT_EVERY="10"
-DATA_FILE=""
-
-ARG1="${1:-}"
-ARG2="${2:-}"
-ARG3="${3:-}"
-ARG4="${4:-}"
-USE_INTERNAL_DEFAULTS=false
-
-if [[ -z "${ARG1}" && -z "${ARG2}" && -z "${ARG3}" && -z "${ARG4}" ]]; then
-    USE_INTERNAL_DEFAULTS=true
-fi
-
-if [[ -n "${ARG1}" && -z "${ARG2}" && -z "${ARG3}" ]]; then
-    if is_integer "${ARG1}"; then
-        N_STEPS="${ARG1}"
-    else
-        DATA_FILE="${ARG1}"
-    fi
-elif [[ -n "${ARG1}" && -n "${ARG2}" && -z "${ARG3}" ]]; then
-    if is_integer "${ARG1}" && is_integer "${ARG2}"; then
-        N_STEPS="${ARG1}"
-        START_STEP="${ARG2}"
-    else
-        DATA_FILE="${ARG1}"
-        N_STEPS="${ARG2}"
-    fi
-elif [[ -n "${ARG1}" && -n "${ARG2}" && -n "${ARG3}" ]]; then
-    if is_integer "${ARG1}" && is_integer "${ARG2}"; then
-        N_STEPS="${ARG1}"
-        START_STEP="${ARG2}"
-        if is_integer "${ARG3}"; then
-            EXPORT_EVERY="${ARG3}"
-        else
-            DATA_FILE="${ARG3}"
-        fi
-    else
-        DATA_FILE="${ARG1}"
-        N_STEPS="${ARG2}"
-        START_STEP="${ARG3}"
-    fi
-fi
-
-if [[ -n "${ARG4}" ]]; then
-    if is_integer "${ARG1}" && is_integer "${ARG2}"; then
-        if [[ -z "${DATA_FILE}" ]]; then
-            if ! is_integer "${ARG3}"; then
-                DATA_FILE="${ARG3}"
-            fi
-        fi
-        if is_integer "${ARG4}"; then
-            EXPORT_EVERY="${ARG4}"
-        else
-            echo "Error: EXPORT_EVERY must be a positive integer. Got '${ARG4}'."
-            exit 1
-        fi
-    else
-        echo "Error: 4-argument mode is supported only as [N_STEPS] [START_STEP] [DATA_FILE] [EXPORT_EVERY]."
-        exit 1
-    fi
-fi
-
-if [[ -n "${DATA_FILE}" && "${DATA_FILE}" != /* ]]; then
-    CANDIDATE_FROM_ROOT="${SCRIPT_DIR}/${DATA_FILE}"
-    CANDIDATE_FROM_BUILD="${SCRIPT_DIR}/${BUILD_DIR}/${DATA_FILE}"
-
-    if [[ -f "${CANDIDATE_FROM_ROOT}" ]]; then
-        DATA_FILE="${CANDIDATE_FROM_ROOT}"
-    elif [[ -f "${CANDIDATE_FROM_BUILD}" ]]; then
-        DATA_FILE="${CANDIDATE_FROM_BUILD}"
-    else
-        DATA_FILE="${CANDIDATE_FROM_ROOT}"
-    fi
-fi
-
-if ! is_integer "${N_STEPS}"; then
-    echo "Error: N_STEPS must be a non-negative integer. Got '${N_STEPS}'."
-    exit 1
-fi
-
-if ! is_integer "${START_STEP}"; then
-    echo "Error: START_STEP must be a non-negative integer. Got '${START_STEP}'."
-    exit 1
-fi
-
-if ! is_integer "${EXPORT_EVERY}" || [[ "${EXPORT_EVERY}" -lt 1 ]]; then
-    echo "Error: EXPORT_EVERY must be a positive integer. Got '${EXPORT_EVERY}'."
-    exit 1
-fi
-
-if [[ -n "${DATA_FILE}" && ! -f "${DATA_FILE}" ]]; then
-    echo "Error: input file not found: ${DATA_FILE}"
+if [[ $# -gt 0 ]]; then
+    echo "Error: unexpected argument(s): $*"
+    echo "Steps, start step, output cadence and input file are set in the config: ${CONFIG_FILE}"
     exit 1
 fi
 
 echo "Building and running TWINFALL..."
 echo "Config: ${CONFIG_FILE}"
-if [[ "${USE_INTERNAL_DEFAULTS}" == true ]]; then
-    echo "Input/steps/export cadence: <from the case config>"
-elif [[ -n "${DATA_FILE}" ]]; then
-    echo "Input file: ${DATA_FILE}"
-else
-    echo "Input file: <from the case config>"
-fi
-if [[ "${USE_INTERNAL_DEFAULTS}" != true ]]; then
-    echo "Steps this run: ${N_STEPS}"
-    echo "Start step index: ${START_STEP}"
-    echo "Export visualization every: ${EXPORT_EVERY} step(s)"
-fi
 
 if [[ "${TWINFALL_SKIP_BUILD:-0}" == 1 ]]; then
     # set by apptainer/submit.sh: a build job compiled TWINFALL before this run was queued
@@ -319,10 +205,4 @@ fi
 export OPENBLAS_NUM_THREADS=1
 
 echo "Build successful! Running TWINFALL..."
-if [[ "${USE_INTERNAL_DEFAULTS}" == true ]]; then
-    ./TWINFALL --config="${CONFIG_FILE}"
-elif [[ -n "${DATA_FILE}" ]]; then
-    ./TWINFALL --config="${CONFIG_FILE}" "${DATA_FILE}" "${N_STEPS}" "${START_STEP}" "${EXPORT_EVERY}"
-else
-    ./TWINFALL --config="${CONFIG_FILE}" "${N_STEPS}" "${START_STEP}" "${EXPORT_EVERY}"
-fi
+./TWINFALL --config="${CONFIG_FILE}"

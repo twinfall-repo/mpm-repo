@@ -10,7 +10,7 @@
   "particle_export_format": "vtp",
   "particle_fields_to_export": ["x", "y", "ux_p", "uy_p", "vx_p", "vy_p", "sigma_xx_p", "sigma_yy_p", "sigma_xy_p", "ph_field_p", "H_p", "Young_p"],
   "grid_fields_to_export": ["M_g", "vx_g", "vy_g", "ph_field_g"],
-  "data_file": "DATA.json.gz",
+  "data_file": "DATA_restart_step_10.json.gz",
   "isMPM": true,
   "n_time_it": 500,
   "n_ext_it": 100,

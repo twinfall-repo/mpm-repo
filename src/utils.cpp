@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <unordered_set>
 #include <utility>
 #include <cstdint>
@@ -124,7 +125,10 @@ void export_data(const particles_t& ptcls,
                 const std::vector<std::string>& grid_fields,
                 bool export_grid) {
     
-    std::string time_label = label.empty() ? std::to_string(time) : label + "_" + std::to_string(time);
+    // step padded to 6 digits, so that the files sort in step order
+    std::ostringstream step_str;
+    step_str << std::setw(6) << std::setfill('0') << time;
+    std::string time_label = label.empty() ? step_str.str() : label + "_" + step_str.str();
     
     // Build selected particle field list
     std::vector<std::string> valid_fields;
@@ -854,9 +858,30 @@ void export_state(const particles_t& ptcls,
             particle_fields.end());
     }
 
+    // Without phase field c = 1 and H is not updated: its fields would show a crack (seeded in
+    // H) that the solve ignores, so they are not written
+    std::vector<std::string> grid_fields = settings.grid_fields_to_export;
+    if (!settings.is_phase_field) {
+        static const std::set<std::string> phase_field_fields = {
+            "ph_field_p", "H_p", "H_I_p", "H_II_p", "Gc_p", "Gc_II_p", "ell0_p", "k_p",
+            "ph_field_g", "f_ph_g"};
+        const auto drop = [](std::vector<std::string>& fields) {
+            fields.erase(std::remove_if(fields.begin(), fields.end(),
+                                        [](const std::string& f) { return phase_field_fields.count(f) > 0; }),
+                         fields.end());
+        };
+        drop(particle_fields);
+        drop(grid_fields);
+        // an empty particle list would mean "export everything" to export_data
+        if (particle_fields.empty() && !settings.particle_fields_to_export.empty())
+            particle_fields = {"x", "y"};
+        if (step == settings.start_step)
+            std::cout << "Phase field off: its fields (ph_field, H, Gc, ell0, k) are not exported\n";
+    }
+
     export_data(ptcls, grid_vars, settings.output_dir, step, "time",
                 particle_fields, settings.particle_export_format,
-                settings.grid_fields_to_export, true);
+                grid_fields, true);
 }
 
 // ---------------------------------------------------------------------------
