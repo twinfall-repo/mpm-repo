@@ -2,7 +2,7 @@
 % Borden et al. (2012) branching test rotated by 90 deg, as in Lezzi's branching_finale_pacs.cpp:
 % plate [0, W] x [0, Hs], crack from the top edge down to mid-height along x = W/2, traction sigma
 % suddenly applied on the left and right edges (pulling outwards). Plane strain, explicit dynamics.
-% Units: kN, m, t, s. One DATA file per case: DATA_<seeding>_h<h>.json.gz, seeding
+% Units: kN, m, t, s. One DATA file per case: DATA_<name>_h<h>.json.gz, seeding type
 %   'lezzi': constant H_0 = B*Gc/(4*l0) for |x - W/2| <= h/2 (2 particle columns), square tip
 %   'at2'  : H_0 = B*Gc/(4*l0)*(1 - d/l0) for d <= l0, d = distance from the crack segment
 %clear; clc;
@@ -33,8 +33,9 @@ l0 = 2.5e-4;
 % reaching the grid boundary would be frozen
 margin_cells = 4;
 
-% Seedings to generate, each with its own B
-SEEDINGS = struct('type', {'lezzi', 'at2'}, 'B', {1e3, 1e2});
+% Seedings to generate: type, B and the name used in the DATA file. Already generated:
+%   'lezzi' B = 1e3, 'at2' B = 1e2 (names 'lezzi', 'at2')
+SEEDINGS = struct('type', {'at2'}, 'B', {1e3}, 'name', {'at2_B1000'});
 
 g = 0;                     % no body force
 
@@ -196,7 +197,7 @@ for ih = 1:numel(H_CELLS)
                 "f_int_penalty_y_g", zeros(NN, 1) ...
             ));
 
-        json_file = fullfile(script_dir, sprintf('DATA_%s_h%g.json', S.type, h));
+        json_file = fullfile(script_dir, sprintf('DATA_%s_h%g.json', S.name, h));
         fid = fopen(json_file, "w");
         fprintf(fid, '%s', jsonencode(DATA));
         fclose(fid);
