@@ -21,6 +21,7 @@
 #include "Aggregation.h"
 #include "LinearSolver.h"
 #include "PhaseFieldAssembler.h"
+#include "PhaseFieldJacobi.h"
 #include "utils.h"
 #include "RunConfig.h"
 
@@ -135,6 +136,11 @@ int main(int argc, char** argv) {
     if (jfile.contains("node_info_val")) {
         bc_info_val = jfile["node_info_val"].get<std::map<std::string, std::vector<double>>>();
     }
+
+    // 1d.1) Jacobi phase-field solver: the nodal c is kept from step to step
+    const bool pf_jacobi = settings.phasefield_solver == PhaseFieldSolver::Jacobi;
+    if (pf_jacobi)
+        init_jacobi_phase_field(grid_vars, ptcls.grid.num_global_nodes(), settings.start_step > 0);
 
     // 1e) Export initial conditions to paraview (time = start_step)
     export_state(ptcls, grid_vars, settings, settings.start_step);
@@ -267,6 +273,7 @@ int main(int argc, char** argv) {
 
         // 2f) clean grid variables
         for (auto& [name, values] : grid_vars) {
+            if (pf_jacobi && name == "ph_field_g") continue;   // initial guess of the sweeps
             std::fill(values.begin(), values.end(), 0.0);
         }
 
@@ -311,7 +318,7 @@ int main(int argc, char** argv) {
         Eigen::VectorXd c;
         Eigen::VectorXd F_ph;
 
-        if (settings.is_phase_field) {
+        if (settings.is_phase_field && !pf_jacobi) {
             const auto t_pf_assembly_start = clock::now();
             // 3a) Assemble phase field right-hand side vector 
             ptcls.p2g(grid_vars, {"V_p"}, {"f_ph_g"});
@@ -691,9 +698,25 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (pf_jacobi) {
+                // phase field by Jacobi sweeps, from the history H^{n+1} of the new strain
+                const auto t_pf_solve_start = clock::now();
+                ParticleHistoryState history_new(ptcls.num_particles);
+                if (settings.freeze_history) {
+                    history_new.h_I = ptcls.dprops.at("H_I_p");
+                    history_new.h_II = ptcls.dprops.at("H_II_p");
+                } else {
+                    EL_assembler.compute_History_Field(ptcls, strain_state, settings.is_plane_stress, history_new,
+                                                       uses_tensile_stress(settings.pf_driver));
+                }
+                jacobi_sweeps(ptcls, grid_vars, history_new, settings.jacobi_iterations, settings.jacobi_omega);
+                ptcls.dprops.at("ph_field_p").assign(ptcls.num_particles, 0.0);
+                ptcls.g2p(grid_vars, {"ph_field_g"}, {"ph_field_p"});
+                add_timing("phasefield_jacobi", t_pf_solve_start);
+            }
             // phase field from the committed history H^n (order A): K_ph was assembled
             // before the branch with the committed H_p, so here we only solve and map
-            if (settings.is_phase_field) {
+            else if (settings.is_phase_field) {
                 // Solve linear system K_ph * c = f_ph
                 const auto t_pf_solve_start = clock::now();
                 c = linear_solver.solve(K_ph, K_ph, F_ph,"Phase Field Problem", current_step, settings.output_dir);

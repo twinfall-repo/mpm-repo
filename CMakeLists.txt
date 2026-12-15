@@ -50,9 +50,13 @@ add_library(twinfall_core STATIC
     ${PROJECT_SOURCE_DIR}/src/ElasticityAssembler.cpp
     ${PROJECT_SOURCE_DIR}/src/LinearSolver.cpp
     ${PROJECT_SOURCE_DIR}/src/PhaseFieldAssembler.cpp
+    ${PROJECT_SOURCE_DIR}/src/PhaseFieldJacobi.cpp
     ${PROJECT_SOURCE_DIR}/src/utils.cpp
     ${LIB_SOURCES}
 )
+# -ffast-math would drop the isfinite check on the nodal update
+set_source_files_properties(${PROJECT_SOURCE_DIR}/src/PhaseFieldJacobi.cpp
+    PROPERTIES COMPILE_OPTIONS "-fno-finite-math-only")
 target_include_directories(twinfall_core PUBLIC
     ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/quadgrid/include

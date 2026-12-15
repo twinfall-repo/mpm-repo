@@ -51,6 +51,18 @@ inline bool uses_tensile_stress(PhaseFieldDriver d) {
     return d == PhaseFieldDriver::TensileStress || d == PhaseFieldDriver::TensileStressThreshold;
 }
 
+// How the explicit transient step solves the phase field.
+//   direct (default): K c = f solved exactly, with the history H^n of the previous step.
+//   jacobi:           a few damped Jacobi sweeps from the nodal c of the previous step, with the
+//                     current H^{n+1} and c only allowed to decrease (see PhaseFieldJacobi.h).
+enum class PhaseFieldSolver { Direct, Jacobi };
+
+inline PhaseFieldSolver parse_phasefield_solver(const std::string& value) {
+    if (value == "direct") return PhaseFieldSolver::Direct;
+    if (value == "jacobi") return PhaseFieldSolver::Jacobi;
+    throw std::runtime_error("phasefield_solver must be \"direct\" or \"jacobi\", got \"" + value + "\"");
+}
+
 // =============================================================================
 //  1. RunConfig — SCHEMA ONLY.
 //
@@ -166,6 +178,12 @@ struct RunConfig {
     // Driving force of the history field (see PhaseFieldDriver). Optional key, default
     // "spectral_strain".
     PhaseFieldDriver pf_driver{PhaseFieldDriver::SpectralStrain};
+
+    // Phase-field solver of the transient step (see PhaseFieldSolver). Optional keys, default
+    // "direct"; the number of sweeps and the damping are used only with "jacobi".
+    PhaseFieldSolver phasefield_solver{PhaseFieldSolver::Direct};
+    int jacobi_iterations{3};
+    double jacobi_omega{0.8};
 
     // Diagnostic (quasi-static only): at every elasticity solve, estimate the extreme
     // eigenvalues of the free block of K and log them with the nodal support statistics to
@@ -286,6 +304,21 @@ inline void load_config(RunConfig& s, const nlohmann::json& j) {
         }
     }
     if (j.contains("pf_driver")) s.pf_driver = parse_pf_driver(j.at("pf_driver").get<std::string>());
+    if (j.contains("phasefield_solver"))
+        s.phasefield_solver = parse_phasefield_solver(j.at("phasefield_solver").get<std::string>());
+    if (j.contains("jacobi_iterations")) j.at("jacobi_iterations").get_to(s.jacobi_iterations);
+    if (j.contains("jacobi_omega")) j.at("jacobi_omega").get_to(s.jacobi_omega);
+    if (s.phasefield_solver == PhaseFieldSolver::Jacobi) {
+        if (!s.is_transient || !s.is_phase_field)
+            throw std::runtime_error("phasefield_solver = \"jacobi\" needs is_transient = true and is_phase_field = true");
+        if (s.phasefield_diag_reg != 0.0)
+            throw std::runtime_error("phasefield_solver = \"jacobi\" needs phasefield_diag_reg = 0");
+        if (s.pf_driver == PhaseFieldDriver::TensileStressThreshold)
+            throw std::runtime_error("phasefield_solver = \"jacobi\" does not support pf_driver = \"tensile_stress_threshold\"");
+        if (s.jacobi_iterations < 1) throw std::runtime_error("jacobi_iterations must be >= 1");
+        if (!(s.jacobi_omega > 0.0 && s.jacobi_omega <= 1.0))
+            throw std::runtime_error("jacobi_omega must be in (0, 1]");
+    }
     // zeta is read per particle (zeta_p in the data file), where the crack seeding is built with it
     if (j.contains("pf_zeta"))
         throw std::runtime_error("pf_zeta is no longer a config key: zeta is read from zeta_p in the data file");
