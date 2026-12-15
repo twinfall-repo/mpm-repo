@@ -1,0 +1,40 @@
+{
+  "is_phase_field": true,
+  "is_elasticity": true,
+  "is_plane_stress": false,
+  "is_transient": true,
+  "dt": 2.5e-08,                       // CFL 0.76 at h = 1.25e-4
+  "flip_weight": 0.99,
+  "load_direction": "x",
+  "particle_export_format": "vtp",
+  "particle_fields_to_export": ["x", "y", "vx_p", "vy_p", "sigma_xx_p", "sigma_yy_p", "sigma_xy_p", "ph_field_p", "H_p"],
+  "grid_fields_to_export": ["ph_field_g"],
+  "data_file": "DATA_at2_B1000_h0.000125.json.gz",
+  "isMPM": true,
+  "n_time_it": 3200,                   // 80 us
+  "n_ext_it": 100,
+  "n_int_it": 100,
+  "export_every_steps": 100,           // 2.5 us
+  "export_window_every": 100,
+  "export_every_step_tstart": -1,
+  "export_every_step_tstop": -1,
+  "restart_every_steps": 800,
+  "restart_window_every": 800,
+  "restart_every_step_tstart": -1,
+  "restart_every_step_tstop": -1,
+  "elasticity_diag_reg": 0.0,
+  "phasefield_diag_reg": 0.0,
+  "tol_ph": 1e-06,
+  "tol_el": 1e-05,
+  "start_step": 0,
+  "update_particle_volume": false,     // constant area; keeps the edge force t*V_p constant
+  "k_p_override": 0.0,
+  "gravity_ramp_steps": 0,
+  "min_nodal_volume_frac": 0.0,
+  "freeze_history": false,
+  "pf_driver": "spectral_strain",
+  "phasefield_solver": "jacobi",       // "direct" = exact solve
+  "jacobi_iterations": 3,
+  "jacobi_omega": 0.8,
+  "water_pressure": false
+}
