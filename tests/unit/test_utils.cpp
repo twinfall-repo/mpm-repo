@@ -144,13 +144,14 @@ TEST_F(Checkpoint, RoundTripKeepsState) {
     s.grid_vars.at("f_ext_y_g")[4] = 7.5;
     const auto file = (dir / "DATA_restart_step_12.json").string();
     write_restart_checkpoint(file, *s.ptcls, s.grid_vars, s.bc_info, {}, s.grid_properties, 12,
-                             0.5, -2.0);
+                             0.5, -2.0, 3.25);
 
     // the bookkeeping values stored next to the state
     const auto j = nlohmann::json::parse(read_input_file(file));
     EXPECT_EQ(j.at("saved_step").get<int>(), 12);
     EXPECT_DOUBLE_EQ(j.at("F_load_top_accumulated_x").get<double>(), 0.5);
     EXPECT_DOUBLE_EQ(j.at("F_load_top_accumulated_y").get<double>(), -2.0);
+    EXPECT_DOUBLE_EQ(j.at("W_ext").get<double>(), 3.25);
     EXPECT_FALSE(j.contains("node_info_val"));
 
     // read back exactly as main() does

@@ -70,6 +70,9 @@ It contains:
   history field (`.csv` if `particle_export_format` is `"csv"`)
 - `grid_time_<n>.vts`: grid fields
 - `kinetic_energy.csv` (transient runs): kinetic energy and maximum velocity at every step
+- `energies.csv` (transient runs): kinetic, elastic and fracture energy, work of the external
+  forces, and their balance `E_bal = E_kin + E_el + E_frac - W_ext`, at every step. `E_bal` starts
+  from the energy of the initial state (for example a seeded crack): what matters is its change
 - `residuals_elasticity.csv`, `residuals_phasefield.csv`, `equilibrium_defect.csv` (quasi-static
   runs): convergence of the solver at every step
 - `load_path_diagram.csv` (only when a displacement is imposed): reaction force at every step

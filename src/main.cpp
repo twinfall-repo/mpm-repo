@@ -156,6 +156,8 @@ int main(int argc, char** argv) {
     double F_load_top_accumulated_y =
         (settings.start_step > 0 && jfile.contains("F_load_top_accumulated_y"))
         ? jfile["F_load_top_accumulated_y"].get<double>() : 0.0;
+    // Work of the external forces (transient only), carried through restarts
+    double W_ext = settings.start_step > 0 ? jfile.value("W_ext", 0.0) : 0.0;
 
     // Only grid_properties is needed after setup: release the rest of the parsed input
     const nlohmann::json grid_properties = jfile["grid_properties"];
@@ -859,6 +861,17 @@ int main(int argc, char** argv) {
                        << ptcls.x[ip_max] << "," << ptcls.y[ip_max] << "\n";
                 std::cout << "  E_kin = " << std::scientific << std::setprecision(6) << E_kin
                           << ", v_max = " << std::sqrt(v2_max) << std::defaultfloat << "\n";
+
+                // energy balance; E_bal keeps the energies of the initial state, read its change
+                W_ext += external_work_increment(grid_vars, vx_g_old, vy_g_old, settings.dt);
+                const InternalEnergies e = compute_internal_energies(
+                    ptcls, grid_vars, particle_Bmatrices, settings.is_phase_field);
+                std::ofstream en_out = open_csv_log(settings.output_dir + "energies.csv",
+                                                    "step,time,E_kin,E_el,E_frac,W_ext,E_bal");
+                en_out << current_step << "," << std::scientific << std::setprecision(10)
+                       << (current_step - settings.start_step) * settings.dt << ","
+                       << E_kin << "," << e.elastic << "," << e.fracture << "," << W_ext << ","
+                       << E_kin + e.elastic + e.fracture - W_ext << "\n";
             }
         }
         add_timing("external_loop_total", t_ext_loop_start);
@@ -952,7 +965,8 @@ int main(int argc, char** argv) {
                                      grid_properties,
                                      current_step,
                                      F_load_top_accumulated_x,
-                                     F_load_top_accumulated_y);
+                                     F_load_top_accumulated_y,
+                                     W_ext);
         }
         const auto t_io_restart_step_end = clock::now();
         const double t_io_restart_step_s = sec(t_io_restart_step_end - t_io_restart_step_start).count();

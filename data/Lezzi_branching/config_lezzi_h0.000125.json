@@ -28,7 +28,7 @@
   "tol_el": 1e-05,
   "start_step": 0,
   "update_particle_volume": false,     // constant area, as Lezzi; keeps the edge force t*V_p constant
-  "k_p_override": 1e-06,
+  "k_p_override": 0.0,
   "gravity_ramp_steps": 0,
   "min_nodal_volume_frac": 0.0,
   "freeze_history": false,

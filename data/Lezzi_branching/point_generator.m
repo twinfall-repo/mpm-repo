@@ -29,6 +29,10 @@ sigma_ext = 1e3;
 H_CELLS = [1.25e-4];%  [5e-4 2.5e-4 1.25e-4];
 l0 = 2.5e-4;
 
+% Empty cells on each side of the plate, as Lezzi: the loaded edges move outwards, and particles
+% reaching the grid boundary would be frozen
+margin_cells = 4;
+
 % Seedings to generate, each with its own B
 SEEDINGS = struct('type', {'lezzi', 'at2'}, 'B', {1e3, 1e2});
 
@@ -50,15 +54,18 @@ for ih = 1:numel(H_CELLS)
         error('The crack line must lie on a grid line');
     end
 
-    GRID = struct('min_x', 0, 'min_y', 0, 'hx', h, 'hy', h, 'Nx', round(W / h), 'Ny', round(Hs / h));
+    nx_plate = round(W / h);
+    ny_plate = round(Hs / h);
+    GRID = struct('min_x', 0, 'min_y', 0, 'hx', h, 'hy', h, ...
+                  'Nx', nx_plate + 2*margin_cells, 'Ny', ny_plate + 2*margin_cells);
 
-    % Gauss points of every cell (the whole plate is material)
+    % Gauss points of every plate cell, in plate coordinates (shifted by the margin in DATA)
     [gauss_1d, weights_1d] = get_gauss_quadrature(gauss_points);
     [Xi, Eta] = ndgrid(gauss_1d(:), gauss_1d(:));
     [Wx, Wy]  = ndgrid(weights_1d(:), weights_1d(:));
     xi = Xi(:).'; eta = Eta(:).';
     wref = Wx .* Wy; wref = wref(:);
-    [Xc, Yc] = ndgrid(((1:GRID.Nx) - 0.5) * h, ((1:GRID.Ny) - 0.5) * h);
+    [Xc, Yc] = ndgrid(((1:nx_plate) - 0.5) * h, ((1:ny_plate) - 0.5) * h);
     Xc = Xc(:); Yc = Yc(:);
     X = Xc + (h/2) * xi;
     Y = Yc + (h/2) * eta;
@@ -103,8 +110,8 @@ for ih = 1:numel(H_CELLS)
 
         DATA = struct(...
             "num_particles", NP, ...
-            "x", px, ...
-            "y", py, ...
+            "x", px + margin_cells*h, ...
+            "y", py + margin_cells*h, ...
             "dprops", struct(...
                 "rho_p", M.rho*ones(NP,1), ...
                 "V_p", gauss_weights, ...

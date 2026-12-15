@@ -433,7 +433,8 @@ void write_restart_checkpoint(const std::string& filename,
                               const nlohmann::json& grid_properties,
                               int step,
                               double F_load_top_accumulated_x,
-                              double F_load_top_accumulated_y)
+                              double F_load_top_accumulated_y,
+                              double W_ext)
 {
     // 1) Split the JSON text into chunks: each produces its piece of text when called.
     //    Literal text (keys, brackets) is held in `pending` and attached to the next chunk.
@@ -491,6 +492,7 @@ void write_restart_checkpoint(const std::string& filename,
     add_value("saved_step", step);
     add_value("F_load_top_accumulated_x", F_load_top_accumulated_x);
     add_value("F_load_top_accumulated_y", F_load_top_accumulated_y);
+    add_value("W_ext", W_ext);
     pending += '}';
     flush_pending();
 
@@ -560,6 +562,57 @@ void append_load_path_row(const std::string& output_dir, int step, double F_load
     std::ofstream out = open_csv_log(output_dir + "load_path_diagram.csv", "step,F_load");
     out << step << ","
         << std::scientific << std::setprecision(10) << F_load << "\n";
+}
+
+InternalEnergies compute_internal_energies(const particles_t& ptcls,
+                                           const std::map<std::string, std::vector<double>>& grid_vars,
+                                           const particle_Bmatrices& Bmatrices,
+                                           bool is_phase_field) {
+    InternalEnergies e;
+    const auto& V_p = ptcls.dprops.at("V_p");
+    const auto& eps_xx = ptcls.dprops.at("eps_xx_p");
+    const auto& eps_yy = ptcls.dprops.at("eps_yy_p");
+    const auto& gamma_xy = ptcls.dprops.at("gamma_xy_p");
+    const auto& sigma_xx = ptcls.dprops.at("sigma_xx_p");
+    const auto& sigma_yy = ptcls.dprops.at("sigma_yy_p");
+    const auto& sigma_xy = ptcls.dprops.at("sigma_xy_p");
+    for (idx_t ip = 0; ip < ptcls.num_particles; ++ip) {
+        e.elastic += 0.5 * V_p[ip] * (sigma_xx[ip] * eps_xx[ip] + sigma_yy[ip] * eps_yy[ip]
+                                      + sigma_xy[ip] * gamma_xy[ip]);
+    }
+    if (!is_phase_field) return e;
+
+    const auto& c_g = grid_vars.at("ph_field_g");
+    const auto& c_p = ptcls.dprops.at("ph_field_p");
+    const auto& Gc_p = ptcls.dprops.at("Gc_p");
+    const auto& ell0_p = ptcls.dprops.at("ell0_p");
+    for (idx_t ip = 0; ip < ptcls.num_particles; ++ip) {
+        double dc_dx = 0.0, dc_dy = 0.0;
+        for (const auto& entry : Bmatrices[ip]) {
+            dc_dx += entry.matrix(0, 0) * c_g[entry.node];
+            dc_dy += entry.matrix(1, 1) * c_g[entry.node];
+        }
+        const double d = 1.0 - c_p[ip];
+        const double l0 = ell0_p[ip];
+        e.fracture += V_p[ip] * Gc_p[ip]
+                    * (d * d / (4.0 * l0) + l0 * (dc_dx * dc_dx + dc_dy * dc_dy));
+    }
+    return e;
+}
+
+double external_work_increment(const std::map<std::string, std::vector<double>>& grid_vars,
+                               const std::vector<double>& vx_g_old,
+                               const std::vector<double>& vy_g_old,
+                               double dt) {
+    const auto& f_x = grid_vars.at("f_ext_x_g");
+    const auto& f_y = grid_vars.at("f_ext_y_g");
+    const auto& vx = grid_vars.at("vx_g");
+    const auto& vy = grid_vars.at("vy_g");
+    double power = 0.0;
+    for (std::size_t i = 0; i < vx.size(); ++i) {
+        power += 0.5 * (f_x[i] * (vx_g_old[i] + vx[i]) + f_y[i] * (vy_g_old[i] + vy[i]));
+    }
+    return dt * power;
 }
 
 void append_step_timing_row(const std::string& output_dir,

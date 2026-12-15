@@ -69,7 +69,8 @@ void write_restart_checkpoint(const std::string& filename,
                               const nlohmann::json& grid_properties,
                               int step,
                               double F_load_top_accumulated_x,
-                              double F_load_top_accumulated_y);
+                              double F_load_top_accumulated_y,
+                              double W_ext = 0.0);
 
 // Stepper class for updating particle positions
 class stepper {
@@ -120,6 +121,25 @@ std::ofstream open_csv_log(const std::string& filename, const std::string& heade
 
 // Append one row to load_path_diagram.csv in output_dir, creating it with a header if needed.
 void append_load_path_row(const std::string& output_dir, int step, double F_load);
+
+// Elastic and fracture energy of the state committed in dprops:
+//   elastic  = sum_p V_p sigma:eps / 2, equal to g psi+ + psi- for the spectral split
+//   fracture = sum_p V_p Gc ((1 - c)^2 / (4 l0) + l0 |grad c|^2), AT2 with the mode I Gc;
+//              grad c from ph_field_g. Not the dissipated energy with the tensile_stress drivers.
+struct InternalEnergies {
+    double elastic = 0.0;
+    double fracture = 0.0;
+};
+InternalEnergies compute_internal_energies(const particles_t& ptcls,
+                                           const std::map<std::string, std::vector<double>>& grid_vars,
+                                           const particle_Bmatrices& Bmatrices,
+                                           bool is_phase_field);
+
+// Work of the external nodal forces over one step, dt f_ext . (v^n + v^{n+1}) / 2
+double external_work_increment(const std::map<std::string, std::vector<double>>& grid_vars,
+                               const std::vector<double>& vx_g_old,
+                               const std::vector<double>& vy_g_old,
+                               double dt);
 
 // Append one row to step_timings.csv in output_dir. The header is (re)written when the file is
 // new or when `step` is the first step of this run, so each run's rows start with a header.

@@ -512,10 +512,15 @@ inline RunConfig resolve_run_settings(int argc, char** argv) {
     // when data_file is a checkpoint inside another RUN_ folder). Every output (visualization,
     // residuals, load path, restart checkpoints) is written here. This keeps each run
     // self-contained: no two runs can ever clobber or interleave into each other's output files.
-    settings.output_dir = settings.data_dir + "RUN_" + run_timestamp() + "/";
+    // create_directory is false if the folder exists: a run started in the same second (cluster
+    // jobs) takes the next suffix, _2, _3, ...
     {
+        const std::string base = settings.data_dir + "RUN_" + run_timestamp();
         std::error_code ec;
-        std::filesystem::create_directories(settings.output_dir, ec);
+        std::string dir = base;
+        for (int n = 2; !std::filesystem::create_directory(dir, ec) && !ec; ++n)
+            dir = base + "_" + std::to_string(n);
+        settings.output_dir = dir + "/";
         if (ec) {
             std::cerr << "ERROR: could not create output directory '" << settings.output_dir
                       << "': " << ec.message() << "\n";
