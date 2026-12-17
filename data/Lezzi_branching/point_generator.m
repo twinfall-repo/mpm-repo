@@ -17,13 +17,13 @@ script_dir = fileparts(mfilename('fullpath'));
 W  = 0.04;
 Hs = 0.1;
 a0 = 0.05;
-gauss_points = 2;
+gauss_points = 3;          % per direction; 2 for the cases without 3x3 in the name
 
 % Borden et al. 2012 (E in kN/m^2, Gc in kN/m, rho in t/m^3)
 MATERIAL = struct('E', 3.2e7, 'nu', 0.2, 'rho', 2.45, 'Gc', 3e-3);
 
 % Traction on the left and right edges (kN/m^2), constant from t = 0
-sigma_ext = 1e3;
+sigma_ext = 2.3e3;         % 1e3 for the cases without s2.3 in the name
 
 % Cell sizes (m), one DATA file each; l0 fixed (Lezzi: l0 = 2h at h = 1.25e-4)
 H_CELLS = [1.25e-4];%  [5e-4 2.5e-4 1.25e-4];
@@ -31,16 +31,14 @@ l0 = 2.5e-4;
 
 % Empty cells on each side of the plate, as Lezzi: the loaded edges move outwards, and particles
 % reaching the grid boundary would be frozen
-margin_cells = 4;
+margin_cells = 12;         % 4 at sigma = 1e3; edges move up to about 1 mm by 130 us at 2.3e3
 
 % Cases to generate: seeding type, B, Gc (kN/m) and the name used in the DATA file. Already generated
 % with MATERIAL.Gc: 'lezzi' B = 1e3, 'at2' B = 1e2, 'at2' B = 1e3 (names 'lezzi', 'at2', 'at2_B1000')
 % Gc sweep: H_0 scales with Gc, so the seeded crack is the same; 3e-3/2.3^2 at sigma = 1 MPa is
-% equivalent to sigma = 2.3 MPa at Gc = 3e-3
-SEEDINGS = struct('type', 'at2', 'B', 1e3, ...
-                  'Gc', {3e-3/2.3^2, 1.5e-3, 6e-3, 1.2e-2, 2.4e-2, 4.8e-2}, ...
-                  'name', {'at2_B1000_Gc0.57', 'at2_B1000_Gc1.5', 'at2_B1000_Gc6', ...
-                           'at2_B1000_Gc12', 'at2_B1000_Gc24', 'at2_B1000_Gc48'});
+% equivalent to sigma = 2.3 MPa at Gc = 3e-3. Generated with 2x2 particles per cell: names
+% 'at2_B1000_Gc<v>', Gc = 3e-3/2.3^2 (Gc0.57), 1.5e-3, 6e-3, 1.2e-2, 2.4e-2, 4.8e-2
+SEEDINGS = struct('type', 'at2', 'B', 1e3, 'Gc', MATERIAL.Gc, 'name', 'at2_B1000_s2.3_3x3');
 
 g = 0;                     % no body force
 
@@ -89,8 +87,8 @@ for ih = 1:numel(H_CELLS)
     NN = (GRID.Nx+1) * (GRID.Ny+1);
 
     % Edge traction on the outermost particle column, scaled so that sum(t*V) = sigma*Hs per side
-    left  = px < h / 2;
-    right = px > W - h / 2;
+    left  = px < h / 3;
+    right = px > W - h / 3;
     t_x = zeros(NP, 1);
     t_x(left)  = -sigma_ext * Hs / sum(gauss_weights(left));
     t_x(right) =  sigma_ext * Hs / sum(gauss_weights(right));
